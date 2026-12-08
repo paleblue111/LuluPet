@@ -1,0 +1,4 @@
+# 把 lulu.example.com 换成你们的域名（DNS 指向这台机器），Caddy 会自动申请证书。
+lulu.example.com {
+    reverse_proxy 127.0.0.1:8787
+}

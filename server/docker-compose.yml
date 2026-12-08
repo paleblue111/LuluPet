@@ -1,0 +1,31 @@
+# 自建服务器一键起：docker compose up -d
+# 第一次启动会在 ./data/pair-code.txt 生成配对码，cat 一下就能看到。
+services:
+  lulu:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: lulu-pair
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      # 不填就自动生成并存到 ./data/pair-code.txt
+      LULU_PAIR_CODE: ${LULU_PAIR_CODE:-}
+      # 小橘（可选）；换了服务商只改这几个
+      LULU_AI_BASE_URL: ${LULU_AI_BASE_URL:-https://api.deepseek.com/v1}
+      LULU_AI_KEY: ${LULU_AI_KEY:-}
+      LULU_AI_MODEL: ${LULU_AI_MODEL:-deepseek-chat}
+      LULU_AI_API: ${LULU_AI_API:-chat}
+      LULU_AI_MODELS_URL: ${LULU_AI_MODELS_URL:-}
+
+  # 可选：自动 HTTPS（把 lulu.example.com 换成你们的域名，然后把上面的端口改成只对内网）
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports: ["80:80", "443:443"]
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - ./caddy-data:/data

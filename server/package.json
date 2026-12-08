@@ -1,0 +1,17 @@
+{
+  "name": "lulu-pair-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "噜噜信使的自建服务器：两个人一条 WebSocket + SQLite，协议规则复用原项目的 LuluCore/wire",
+  "type": "module",
+  "main": "src/main.js",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node src/main.js",
+    "dev": "node --watch src/main.js",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
