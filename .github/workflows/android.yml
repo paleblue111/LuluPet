@@ -42,6 +42,7 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
+          # upload-artifact 的 path 相对仓库根目录（不是 job 的 working-directory）
           name: lulu-pair-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
