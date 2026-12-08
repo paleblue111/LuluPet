@@ -28,7 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.outlined.EmojiEmotion
+import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -242,7 +242,7 @@ private fun Composer(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             RoundIcon(onOpenStickers, bg = MaterialTheme.colorScheme.surfaceVariant) {
-                Icon(Icons.Outlined.EmojiEmotion, "表情", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.SentimentSatisfied, "表情", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box(
                 Modifier
