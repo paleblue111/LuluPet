@@ -41,6 +41,10 @@ HTTP（给配对和 AI 用）：
 
 WebSocket `/ws?code=<配对码>`，消息格式见 [src/protocol.js](src/protocol.js) 顶部注释。
 
+## 部署
+
+完整步骤（Docker + Caddy 自动 HTTPS、systemd、检查清单、常见问题）见 [DEPLOY.md](DEPLOY.md)。
+
 ## Docker
 
 ```bash
