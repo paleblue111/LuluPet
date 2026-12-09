@@ -17,10 +17,26 @@ android {
         versionName = "0.1.0"
     }
 
+    // 签名配置从环境变量读（CI 里由 Secrets 提供）；本地没有就只出未签名的包
+    signingConfigs {
+        create("release") {
+            val store = System.getenv("LULU_KEYSTORE")
+            if (store != null) {
+                storeFile = file(store)
+                storePassword = System.getenv("LULU_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("LULU_KEY_ALIAS")
+                keyPassword = System.getenv("LULU_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (System.getenv("LULU_KEYSTORE") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
