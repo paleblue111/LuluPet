@@ -1,0 +1,48 @@
+name: Android
+
+on:
+  push:
+    paths:
+      - "app/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # 仓库里没有 gradlew（本地没装 Gradle 生成不了 wrapper），CI 直接装一个
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: 单元测试
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: 打 debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          # upload-artifact 的 path 相对仓库根目录（不是 job 的 working-directory）
+          name: lulu-pair-debug
+          path: app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

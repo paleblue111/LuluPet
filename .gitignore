@@ -25,3 +25,16 @@ tools/pixoo-bridge/config.json
 # Windows transparent desktop pet (windows/)
 windows/node_modules/
 windows/dist/
+
+# 自建服务器（server/）：依赖、数据库、配对码都不入库
+server/node_modules/
+server/data/
+server/.env
+
+# Android（app/）：Gradle 构建产物与本地 SDK 配置
+app/.gradle/
+app/local.properties
+app/build/
+app/app/build/
+app/.idea/
+*.iml
