@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lulu.pair.data.ConnState
+import com.lulu.pair.data.LocationPoint
 import com.lulu.pair.data.Message
 import com.lulu.pair.data.MsgKind
 import com.lulu.pair.data.PartnerState
@@ -161,7 +162,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- 发送 ---------- */
 
     fun setInput(text: String) {
-        _state.update { it.copy(input = text.take(500)) }
+        _state.update { it.copy(input = Wire.clampText(text)) }
         socket?.typing(text.isNotEmpty())
     }
 
@@ -175,60 +176,48 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val ask = _state.value.aiMode || asksAi(text)
         _state.update { it.copy(input = "", aiMode = false) }
         socket?.typing(false)
-        if (ask) askAi(text) else sendText(text)
+        if (ask) askAi(text) else enqueue(MsgKind.TEXT, text = text)
     }
 
     private fun asksAi(text: String): Boolean =
         Regex("@(小橘|ai)(\\s|$)").containsMatchIn(text)
 
-    private fun sendText(text: String) {
-        if (_state.value.aiEnabled && asksAi(text)) return askAi(text)
-        val clientId = UUID.randomUUID().toString()
-        val msg = Message(id = clientId, from = store.seat.wire, kind = MsgKind.TEXT, ts = System.currentTimeMillis(),
-            text = text, pending = true)
-        _state.update { it.copy(messages = mergeOne(it.messages, msg)) }
-        socket?.send(clientId, buildJsonObject {
-            put("t", "send"); put("clientId", clientId); put("kind", "text"); put("text", text)
-        })
+    fun sendSticker(stickerId: String) = enqueue(MsgKind.STICKER, stickerId = stickerId)
+
+    fun requestLocation() = enqueue(MsgKind.LOCATION_REQUEST)
+
+    fun shareLocation(point: LocationPoint) {
+        val id = UUID.randomUUID().toString()
+        val msg = Message(from = store.seat.wire, kind = MsgKind.LOCATION, ts = System.currentTimeMillis(), location = point)
+        // 定位不排队：断线后不能把旧位置当成当前位置补发。
+        if (socket?.sendNow(Wire.send(id, msg)) != true) {
+            _state.update { it.copy(error = "未连接，位置未发送，请重新定位") }
+        }
     }
 
-    fun sendSticker(stickerId: String) {
-        val clientId = UUID.randomUUID().toString()
-        val msg = Message(id = clientId, from = store.seat.wire, kind = MsgKind.STICKER,
-            ts = System.currentTimeMillis(), stickerId = stickerId, pending = true)
-        _state.update { it.copy(messages = mergeOne(it.messages, msg)) }
-        socket?.send(clientId, buildJsonObject {
-            put("t", "send"); put("clientId", clientId); put("kind", "sticker"); put("stickerId", stickerId)
-        })
-    }
+    fun sendHeart() = enqueue(MsgKind.HEART)
 
-    fun sendHeart() {
-        val clientId = UUID.randomUUID().toString()
-        val msg = Message(id = clientId, from = store.seat.wire, kind = MsgKind.HEART,
-            ts = System.currentTimeMillis(), pending = true)
-        _state.update { it.copy(messages = mergeOne(it.messages, msg)) }
-        socket?.send(clientId, buildJsonObject {
-            put("t", "send"); put("clientId", clientId); put("kind", "heart")
-        })
-    }
-
-    fun sendRemind(kind: String) {
-        val clientId = UUID.randomUUID().toString()
-        val msg = Message(id = clientId, from = store.seat.wire, kind = MsgKind.REMIND,
-            ts = System.currentTimeMillis(), remind = kind, pending = true)
-        _state.update { it.copy(messages = mergeOne(it.messages, msg)) }
-        socket?.send(clientId, buildJsonObject {
-            put("t", "send"); put("clientId", clientId); put("kind", "remind"); put("remind", kind)
-        })
-    }
+    fun sendRemind(kind: String) = enqueue(MsgKind.REMIND, remind = kind)
 
     /** 回执：ackOf 指回原提醒。 */
-    fun answer(remind: Message, answer: String) {
-        val clientId = UUID.randomUUID().toString()
-        socket?.send(clientId, buildJsonObject {
-            put("t", "send"); put("clientId", clientId); put("kind", "ack")
-            put("ackOf", remind.id); put("answer", answer)
-        })
+    fun answer(remind: Message, answer: String) = enqueue(MsgKind.ACK, ackOf = remind.id, answer = answer)
+
+    private fun enqueue(
+        kind: MsgKind,
+        text: String? = null,
+        stickerId: String? = null,
+        remind: String? = null,
+        ackOf: String? = null,
+        answer: String? = null,
+    ) {
+        val connection = socket ?: return
+        val msg = Message(
+            id = UUID.randomUUID().toString(), from = store.seat.wire, kind = kind,
+            ts = System.currentTimeMillis(), pending = kind != MsgKind.ACK,
+            text = text, stickerId = stickerId, remind = remind, ackOf = ackOf, answer = answer,
+        )
+        if (msg.pending) _state.update { it.copy(messages = mergeOne(it.messages, msg)) }
+        connection.send(msg.id, Wire.send(msg.id, msg))
     }
 
     private fun askAi(text: String) {

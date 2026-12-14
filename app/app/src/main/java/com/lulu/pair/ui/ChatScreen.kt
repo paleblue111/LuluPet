@@ -1,5 +1,6 @@
 package com.lulu.pair.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.outlined.SentimentSatisfied
@@ -44,13 +46,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lulu.pair.data.ConnState
+import com.lulu.pair.data.LocationPoint
 import com.lulu.pair.data.Message
 import com.lulu.pair.data.MsgKind
 import com.lulu.pair.ui.theme.LuluColors
@@ -67,11 +73,36 @@ fun ChatScreen(
     onAiToggle: () -> Unit,
     onHeart: () -> Unit,
     onSticker: (String) -> Unit,
+    onRequestLocation: () -> Unit,
+    onShareLocation: (LocationPoint) -> Unit,
     onAnswer: (Message, String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var stickerOpen by rememberSaveable { mutableStateOf(false) }
+    var locationMenu by remember { mutableStateOf(false) }
+    var locating by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    fun showStickers(open: Boolean) {
+        keyboard?.hide()
+        focus.clearFocus()
+        stickerOpen = open
+    }
+
+    if (locationMenu) {
+        LocationMenu(
+            onDismiss = { locationMenu = false },
+            onRequest = { locationMenu = false; onRequestLocation() },
+            onShare = { locationMenu = false; locating = true },
+        )
+    }
+    if (locating) {
+        LocationDialog(state.partnerName, onDismiss = { locating = false }, onShare = onShareLocation)
+    }
+
+    BackHandler(enabled = stickerOpen) { showStickers(false) }
 
     LaunchedEffect(state.messages.size, state.aiStreaming) {
         if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.size - 1)
@@ -81,9 +112,11 @@ fun ChatScreen(
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
-        TopBar(state, onOpenSettings)
+        TopBar(state, onOpenSettings) { showStickers(false); locationMenu = true }
         PresenceBar(state)
 
         LazyColumn(
@@ -96,7 +129,7 @@ fun ChatScreen(
                 items = state.messages,
                 key = { m -> m.id.ifEmpty { "pending-${m.ts}-${m.kind}-${m.hashCode()}" } },
             ) { m ->
-                MessageRow(m, state, onAnswer)
+                MessageRow(m, state, onAnswer) { showStickers(false); locating = true }
             }
             state.aiStreaming?.let { streaming ->
                 item("ai-stream") {
@@ -125,20 +158,21 @@ fun ChatScreen(
             onSend = onSend,
             onAiToggle = onAiToggle,
             onHeart = onHeart,
-            onOpenStickers = { stickerOpen = !stickerOpen },
+            onOpenStickers = { showStickers(!stickerOpen) },
+            onInputFocused = { stickerOpen = false },
         )
 
         if (stickerOpen) {
             StickerSheet(
                 quickBar = Stickers.defaultFavorites,
-                onPick = { id -> stickerOpen = false; onSticker(id) },
+                onPick = { id -> showStickers(false); onSticker(id) },
             )
         }
     }
 }
 
 @Composable
-private fun TopBar(state: ChatUiState, onSettings: () -> Unit) {
+private fun TopBar(state: ChatUiState, onSettings: () -> Unit, onLocation: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -171,6 +205,9 @@ private fun TopBar(state: ChatUiState, onSettings: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        IconButton(onClick = onLocation) {
+            Icon(Icons.Default.LocationOn, contentDescription = "位置", tint = LuluColors.accentDeep)
         }
         IconButton(onClick = onSettings) {
             Icon(Icons.Default.Menu, contentDescription = "设置", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -214,13 +251,9 @@ private fun Composer(
     onAiToggle: () -> Unit,
     onHeart: () -> Unit,
     onOpenStickers: () -> Unit,
+    onInputFocused: () -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .navigationBarsPadding(),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         if (state.aiMode) {
             Row(
                 Modifier
@@ -264,7 +297,9 @@ private fun Composer(
                     onValueChange = onInput,
                     textStyle = TextStyle(fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface),
                     maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged {
+                        if (it.isFocused) onInputFocused()
+                    },
                 )
             }
             RoundIcon(
@@ -298,18 +333,20 @@ private fun RoundIcon(onClick: () -> Unit, bg: Color, content: @Composable () ->
 /* ---------- 消息行 ---------- */
 
 @Composable
-private fun MessageRow(m: Message, state: ChatUiState, onAnswer: (Message, String) -> Unit) {
+private fun MessageRow(
+    m: Message, state: ChatUiState, onAnswer: (Message, String) -> Unit, onShare: () -> Unit,
+) {
     when {
         m.from == "ai" -> AiRow(m.text ?: "", m.aiModel ?: "", m.aiBy?.let { seatLabel(it) } ?: "", false)
         m.kind == MsgKind.REMIND -> RemindRow(m, state, onAnswer)
         m.kind == MsgKind.ACK -> Unit   // 回执挂在原提醒下面，不单独成行
         m.kind == MsgKind.HEART -> HeartRow(m)
-        else -> BubbleRow(m, state)
+        else -> BubbleRow(m, state, onShare)
     }
 }
 
 @Composable
-private fun BubbleRow(m: Message, state: ChatUiState) {
+private fun BubbleRow(m: Message, state: ChatUiState, onShare: () -> Unit) {
     val mine = m.from == state.seat.wire
     Row(
         Modifier.fillMaxWidth(),
@@ -338,6 +375,8 @@ private fun BubbleRow(m: Message, state: ChatUiState) {
             }
             when (m.kind) {
                 MsgKind.STICKER -> StickerBubble(m.stickerId)
+                MsgKind.LOCATION_REQUEST -> LocationRequestCard(mine, onShare)
+                MsgKind.LOCATION -> m.location?.let { LocationCard(it) }
                 else -> Box(
                     Modifier
                         .clip(

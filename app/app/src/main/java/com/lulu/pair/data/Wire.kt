@@ -2,7 +2,6 @@ package com.lulu.pair.data
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -29,6 +28,13 @@ object Wire {
             MsgKind.TEXT -> put("text", clampText(m.text ?: ""))
             MsgKind.STICKER -> put("stickerId", clampField(m.stickerId))
             MsgKind.REMIND -> put("remind", m.remind ?: "water")
+            MsgKind.LOCATION -> {
+                val point = requireNotNull(m.location)
+                put("lat", point.lat)
+                put("lon", point.lon)
+                put("accuracy", point.accuracy)
+                put("measuredAt", point.measuredAt)
+            }
             MsgKind.ACK -> {
                 put("ackOf", clampField(m.ackOf))
                 put("answer", if (m.answer == "later") "later" else "done")
@@ -39,11 +45,11 @@ object Wire {
     }
 
     /** 客户端 → 服务器：整条帧。 */
-    fun send(clientId: String, m: Message): String = buildJsonObject {
+    fun send(clientId: String, m: Message): JsonObject = buildJsonObject {
         put("t", "send")
         put("clientId", clientId)
         put("msg", outgoing(m))
-    }.toString()
+    }
 
     /** 读服务器发来的一条 msg（字段缺失按空处理，不抛异常）。 */
     fun message(obj: JsonObject): Message? {
@@ -51,7 +57,17 @@ object Wire {
         val ts = obj["ts"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return null
         val kind = MsgKind.from(obj["kind"]?.jsonPrimitive?.contentOrNull)
         val ai = obj["ai"]?.let { runCatching { it.jsonObject }.getOrNull() }
+        val point = if (kind == MsgKind.LOCATION) {
+            fun field(name: String) = (obj[name] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+            LocationPoint(
+                field("lat")?.toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return null,
+                field("lon")?.toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return null,
+                field("accuracy")?.toFloatOrNull()?.takeIf { it in 0f..100000f } ?: return null,
+                field("measuredAt")?.toLongOrNull()?.takeIf { it > 0 } ?: return null,
+            )
+        } else null
         return Message(
+            location = point,
             id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "",
             from = from,
             kind = kind,

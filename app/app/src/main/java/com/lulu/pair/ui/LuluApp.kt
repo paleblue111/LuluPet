@@ -49,6 +49,8 @@ fun LuluApp(state: ChatUiState, vm: ChatViewModel) {
                     onSend = vm::send,
                     onAiToggle = vm::toggleAiMode,
                     onHeart = vm::sendHeart,
+                    onRequestLocation = vm::requestLocation,
+                    onShareLocation = vm::shareLocation,
                     onSticker = vm::sendSticker,
                     onAnswer = vm::answer,
                     onOpenSettings = { settingsOpen = true },

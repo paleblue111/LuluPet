@@ -1,5 +1,6 @@
 package com.lulu.pair
 
+import com.lulu.pair.data.LocationPoint
 import com.lulu.pair.data.Message
 import com.lulu.pair.data.MsgKind
 import com.lulu.pair.data.StickerSearch
@@ -48,6 +49,39 @@ class WireTest {
         assertEquals("text", frame["kind"]!!.toString().trim('"'))
         assertTrue(frame.containsKey("text"))
         assertFalse(frame.containsKey("stickerId"))
+    }
+
+    @Test
+    fun `发送帧保留顶层 clientId 并将消息放进 msg`() {
+        val base = Message(from = "lulu", kind = MsgKind.TEXT, ts = 1)
+        for (msg in listOf(
+            base.copy(text = "你好"),
+            base.copy(kind = MsgKind.STICKER, stickerId = "hug"),
+            base.copy(kind = MsgKind.HEART),
+            base.copy(kind = MsgKind.REMIND, remind = "water"),
+            base.copy(kind = MsgKind.ACK, ackOf = "1", answer = "done"),
+        )) {
+            val frame = Wire.send("c1", msg)
+            assertEquals(setOf("t", "clientId", "msg"), frame.keys)
+            assertEquals("\"send\"", frame["t"].toString())
+            assertEquals("\"c1\"", frame["clientId"].toString())
+            assertEquals(Wire.outgoing(msg), frame["msg"])
+        }
+    }
+
+    @Test
+    fun `位置请求不含坐标，快照能解码并拒绝越界经纬度`() {
+        val point = LocationPoint(30.12, 120.34, 12.5f, 12345L)
+        val request = Message(from = "lulu", kind = MsgKind.LOCATION_REQUEST, ts = 1, location = point)
+        assertEquals(setOf("kind"), Wire.outgoing(request).keys)
+        val snapshot = Wire.outgoing(request.copy(kind = MsgKind.LOCATION))
+        fun decode(lat: Double) = Wire.message(kotlinx.serialization.json.JsonObject(snapshot + mapOf(
+            "from" to kotlinx.serialization.json.JsonPrimitive("lulu"),
+            "ts" to kotlinx.serialization.json.JsonPrimitive(1),
+            "lat" to kotlinx.serialization.json.JsonPrimitive(lat),
+        )))
+        assertEquals(point, decode(point.lat)?.location)
+        assertNull(decode(91.0))
     }
 
     @Test

@@ -28,12 +28,16 @@ enum class MsgKind(val wire: String) {
     HEART("heart"),
     REMIND("remind"),
     ACK("ack"),
+    LOCATION_REQUEST("location_request"),
+    LOCATION("location"),
     AI("ai");
 
     companion object {
         fun from(wire: String?): MsgKind = entries.firstOrNull { it.wire == wire } ?: TEXT
     }
 }
+
+data class LocationPoint(val lat: Double, val lon: Double, val accuracy: Float, val measuredAt: Long)
 
 enum class RemindKind(val wire: String) {
     WATER("water"),
@@ -52,6 +56,7 @@ data class Message(
     val ackOf: String? = null,
     val answer: String? = null,    // "done" / "later"
     val replyTo: String? = null,
+    val location: LocationPoint? = null,
     val aiModel: String? = null,
     val aiBy: String? = null,      // 谁问的小橘
     val pending: Boolean = false,  // 还没收到服务器 ack

@@ -2,7 +2,7 @@
 //
 // 客户端 → 服务器
 //   { t: "hello",  seat: "lulu"|"lumei", code: "…", since?: {ts, id} }   // 连接后第一句，兼做断线补收
-//   { t: "send",   msg: {kind, text?, stickerId?, remind?, replyTo?, clientId?} }
+//   { t: "send",   clientId?, msg: {kind, text?, stickerId?, remind?, replyTo?, ackOf?, answer?} }
 //   { t: "read",   ts }
 //   { t: "typing" }
 //   { t: "ask",    text, clientId? }      // 问小橘，服务器流式回
@@ -36,6 +36,14 @@ export const otherSeat = (s) => (s === "lulu" ? "lumei" : s === "lumei" ? "lulu"
 export function acceptOutgoing(seat, input, now = Date.now()) {
   if (!input || typeof input !== "object") return null;
   const kind = input.kind;
+  if (kind === "location_request") return { from: seat, kind, ts: now, v: 1 };
+  if (kind === "location") {
+    const { lat, lon, accuracy, measuredAt } = input;
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180 ||
+        !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100000 ||
+        !Number.isSafeInteger(measuredAt) || measuredAt <= 0) return null;
+    return { from: seat, kind, ts: now, v: 1, extra: { lat, lon, accuracy, measuredAt } };
+  }
   if (!["text", "sticker", "heart", "remind"].includes(kind)) return null;
 
   const msg = { from: seat, kind, ts: now, v: 1 };

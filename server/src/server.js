@@ -111,8 +111,10 @@ export function createApp({ config, db, log = console.log }) {
 
       if (m.t === "send") {
         const clientId = typeof m.clientId === "string" ? m.clientId : undefined;
-        let msg = acceptOutgoing(seat, m.msg);
-        if (!msg && m.msg?.kind === "ack") msg = acceptAck(seat, m.msg);
+        // 旧版 Android 把消息字段直接放在 send 帧上，仍走同一套校验。
+        const input = m.msg === undefined ? m : m.msg;
+        let msg = acceptOutgoing(seat, input);
+        if (!msg && input?.kind === "ack") msg = acceptAck(seat, input);
         if (!msg) return reply({ t: "error", code: "bad-msg", message: "这条消息不合规", clientId });
 
         const stored = db.insert(wire(msg));

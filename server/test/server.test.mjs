@@ -102,6 +102,72 @@ test("发一条消息，对方立刻收到，发送方收到 ack", async () => {
   a.close(); b.close();
 });
 
+test("旧版 Android 平铺帧也能收到确认并投递给对方", async () => {
+  const a = await connect("lulu");
+  const b = await connect("lumei");
+  try {
+    for (const payload of [
+      { kind: "text", text: "你好" }, { kind: "sticker", stickerId: "hug" },
+      { kind: "heart" }, { kind: "remind", remind: "water" },
+      { kind: "ack", ackOf: "1", answer: "done" },
+    ]) {
+      const clientId = `legacy-${payload.kind}`;
+      const ack = until(a, (m) => m.t === "ack" && m.clientId === clientId);
+      const recv = until(b, (m) => m.t === "msg" && m.msg.kind === payload.kind);
+      a.send(JSON.stringify({ t: "send", clientId, ...payload }));
+      const [sent, received] = await Promise.all([ack, recv]);
+      assert.deepEqual(received.msg, sent.msg);
+      for (const [key, value] of Object.entries(payload)) assert.equal(sent.msg[key], value);
+    }
+  } finally {
+    a.close(); b.close();
+  }
+});
+
+test("请求不携带坐标，只有对方主动发送位置才产生位置消息", async () => {
+  const a = await connect("lulu");
+  const b = await connect("lumei");
+  try {
+    const before = db.count();
+    const gotRequest = until(b, (m) => m.t === "msg" && m.msg.kind === "location_request");
+    a.send(JSON.stringify({ t: "send", msg: { kind: "location_request", lat: 1, lon: 2 } }));
+    const request = (await gotRequest).msg;
+    assert.equal(request.from, "lulu");
+    assert.equal(request.lat, undefined);
+    assert.equal(request.lon, undefined);
+    assert.equal(db.count(), before + 1);
+
+    const point = { kind: "location", lat: 30.12, lon: 120.34, accuracy: 12.5, measuredAt: Date.now() };
+    const received = until(a, (m) => m.t === "msg" && m.msg.kind === "location");
+    const ack = until(b, (m) => m.t === "ack" && m.clientId === "loc1");
+    b.send(JSON.stringify({ t: "send", clientId: "loc1", msg: { ...point, from: "lulu" } }));
+    const msg = (await received).msg;
+    assert.deepEqual((await ack).msg, msg);
+    assert.equal(msg.from, "lumei");
+    for (const [key, value] of Object.entries(point)) assert.equal(msg[key], value);
+    assert.deepEqual(db.since(request.ts, request.id), [msg]);
+  } finally {
+    a.close(); b.close();
+  }
+});
+
+test("非法位置不写入聊天记录", async () => {
+  const a = await connect("lulu");
+  try {
+    const before = db.count();
+    for (const invalid of [{ lat: -91 }, { lon: 181 }, { lat: "0" }, { accuracy: -1 }, { measuredAt: null }]) {
+      const rejected = until(a, (m) => m.t === "error");
+      a.send(JSON.stringify({ t: "send", msg: {
+        kind: "location", lat: 0, lon: 0, accuracy: 10, measuredAt: Date.now(), ...invalid,
+      } }));
+      assert.equal((await rejected).code, "bad-msg");
+    }
+    assert.equal(db.count(), before);
+  } finally {
+    a.close();
+  }
+});
+
 test("空消息和非法类型被拒，不会存库", async () => {
   const a = await connect("lulu");
   const before = db.count();

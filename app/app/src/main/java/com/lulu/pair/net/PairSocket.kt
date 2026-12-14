@@ -97,6 +97,9 @@ class PairSocket(
         flush()
     }
 
+    fun sendNow(frame: JsonObject): Boolean =
+        _state.value is ConnState.Online && ws?.send(frame.toString()) == true
+
     fun ask(clientId: String, text: String) {
         send(clientId, buildJsonObject { put("t", "ask"); put("text", text) })
     }
