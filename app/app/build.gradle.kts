@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.animated.webp)
+    implementation(libs.androidx.animated.vector)
 
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
