@@ -1,4 +1,4 @@
-// HTTP + WebSocket。HTTP 只管三件事：健康检查、配对验证、AI 的模型列表；
+// HTTP + WebSocket。HTTP 处理健康检查、配对验证、后台位置和模型列表；
 // 实时聊天全走 WebSocket（一条连接 = 一个人在线）。
 
 import { createServer } from "node:http";
@@ -38,6 +38,19 @@ export function createApp({ config, db, log = console.log }) {
         const code = String(body?.code ?? "").toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, "");
         if (!CODE_RE.test(code)) return send(400, { ok: false, error: "配对码格式不对" });
         if (code !== config.pairCode) return send(403, { ok: false, error: "配对码不对" });
+        send(200, { ok: true });
+      });
+    }
+
+    // 后台快照不占用聊天座位，也不改变在线状态。
+    if (url.pathname === "/location" && req.method === "POST") {
+      if (req.headers.authorization !== `Bearer ${config.pairCode}`) return send(403, { ok: false });
+      return readJSON(req, (body) => {
+        if (!SEATS.includes(body?.seat) || body?.msg?.kind !== "location") return send(400, { ok: false });
+        const msg = acceptOutgoing(body.seat, body.msg);
+        if (!msg) return send(400, { ok: false });
+        const stored = db.insert(wire(msg));
+        broadcast({ t: "msg", msg: stored });
         send(200, { ok: true });
       });
     }

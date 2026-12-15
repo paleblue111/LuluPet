@@ -11,6 +11,7 @@ import com.lulu.pair.data.PartnerState
 import com.lulu.pair.data.Seat
 import com.lulu.pair.data.Store
 import com.lulu.pair.data.Wire
+import com.lulu.pair.location.AutoShare
 import com.lulu.pair.net.PairSocket
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +74,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun unpair() {
         socket?.stop()
         socket = null
+        AutoShare.stop(getApplication())
         store.clearPairing()
         _state.value = ChatUiState(paired = false)
     }
@@ -104,7 +106,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 addMessage(msg)
                 // 记游标，断线时补收
                 socket?.let { s -> s.cursorTs = msg.ts; s.cursorId = msg.id }
-                if (msg.from != "ai" && store.readReceipt) socket?.markRead(msg.ts)
+                if (msg.from == store.seat.other.wire && store.readReceipt) socket?.markRead(msg.ts)
             }
             is PairSocket.Event.Presence ->
                 _state.update { it.copy(partner = PartnerState(ev.online, ev.typing)) }

@@ -151,6 +151,34 @@ test("请求不携带坐标，只有对方主动发送位置才产生位置消�
   }
 });
 
+test("后台位置校验身份和坐标，双方收到同一条快照，不替换聊天连接", async () => {
+  const a = await connect("lulu");
+  const b = await connect("lumei");
+  try {
+    const before = db.count();
+    const point = { kind: "location", lat: 31, lon: 121, accuracy: 200, measuredAt: Date.now() };
+    const post = (msg, seat = "lulu", code = CODE) => fetch(`${base}/location`, {
+      method: "POST", headers: { Authorization: `Bearer ${code}` }, body: JSON.stringify({ seat, msg }),
+    });
+    assert.equal((await post(point, "lulu", "wrong")).status, 403);
+    assert.equal((await post(point, "ai")).status, 400);
+    assert.equal((await post({ kind: "heart" })).status, 400);
+    assert.equal((await post({ ...point, lat: 100 })).status, 400);
+    assert.equal(db.count(), before);
+    const received = [a, b].map(ws => until(ws, m => m.t === "msg" && m.msg.measuredAt === point.measuredAt && m.msg.lat === 31));
+    assert.equal((await post(point)).status, 200);
+    const [mine, theirs] = await Promise.all(received);
+    assert.deepEqual(mine, theirs);
+    assert.equal(mine.msg.from, "lulu");
+    assert.equal(db.count(), before + 1);
+    const pong = until(a, m => m.t === "pong");
+    a.send(JSON.stringify({ t: "ping" }));
+    await pong;
+  } finally {
+    a.close(); b.close();
+  }
+});
+
 test("非法位置不写入聊天记录", async () => {
   const a = await connect("lulu");
   try {

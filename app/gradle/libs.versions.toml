@@ -11,6 +11,7 @@ lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 
 [libraries]
+androidx-work = { module = "androidx.work:work-runtime-ktx", version = "2.10.0" }
 androidx-animated-vector = { module = "androidx.vectordrawable:vectordrawable-animated", version = "1.2.0" }
 animated-webp = { module = "com.github.penfeizhou.android.animation:awebp", version = "3.0.5" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version = "1.15.0" }

@@ -97,6 +97,7 @@ fun ChatScreen(
 
     if (locationMenu) {
         LocationMenu(
+            partner = state.partnerName,
             onDismiss = { locationMenu = false },
             onRequest = { locationMenu = false; onRequestLocation() },
             onShare = { locationMenu = false; locating = true },

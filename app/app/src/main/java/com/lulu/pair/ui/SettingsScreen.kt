@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lulu.pair.BuildConfig
 import com.lulu.pair.data.ConnState
 
 /** 设置页：整页盖在聊天上。 */
@@ -103,6 +104,9 @@ fun SettingsScreen(
                 Note("模型和 API key 在服务器上配，App 里不存。")
             }
 
+            Section("省电定位")
+            Card { AutoShareControl(state.partnerName) }
+
             Section("聊天")
             Card {
                 RowItem("表情快捷栏", "第一版用默认的 8 个") { }
@@ -111,7 +115,7 @@ fun SettingsScreen(
 
             Section("关于")
             Card {
-                RowItem("噜噜信使", "v0.1.0", valueMono = false)
+                RowItem("噜噜信使", "v${BuildConfig.VERSION_NAME}", valueMono = false)
                 RowItem("只属于你们两个人", "数据在你们自己的服务器上") { }
             }
             Spacer(Modifier.height(24.dp))

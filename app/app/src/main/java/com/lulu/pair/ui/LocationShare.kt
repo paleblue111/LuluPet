@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Text
@@ -39,15 +41,16 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LocationMenu(onDismiss: () -> Unit, onRequest: () -> Unit, onShare: () -> Unit) {
+fun LocationMenu(partner: String, onDismiss: () -> Unit, onRequest: () -> Unit, onShare: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("位置") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 TextButton(onClick = onRequest) { Text("请求对方位置") }
                 TextButton(onClick = onShare) { Text("分享我的当前位置") }
-                Text("每次只分享一个位置。对方确认发送后，你才能看到。")
+                Text("请求不会自动获取对方的位置。")
+                AutoShareControl(partner)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
