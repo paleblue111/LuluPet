@@ -7,8 +7,7 @@
 读 web/assets/manifest.json 里每张贴图的缩略图位置（thumbs 图集，72 px 一格），
 按格子切出第一帧，写到 app/app/src/main/res/drawable/sticker_<id>.webp。
 
-为什么用缩略图：原图是动图 WebP，Android 的 Image 不播；第一版先用静态帧，
-要动图再加 Coil（见 app/README.md「导入表情图」）。
+这些静态图仅供选择面板使用，聊天气泡的动态 WebP 由 Gradle 直接打包。
 """
 import json
 import pathlib

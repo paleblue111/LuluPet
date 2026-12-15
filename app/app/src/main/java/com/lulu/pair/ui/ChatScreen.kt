@@ -1,7 +1,8 @@
 package com.lulu.pair.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
+import android.widget.ImageView
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +56,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import com.github.penfeizhou.animation.webp.WebPDrawable
 import com.lulu.pair.data.ConnState
 import com.lulu.pair.data.LocationPoint
 import com.lulu.pair.data.Message
@@ -406,26 +410,46 @@ private fun BubbleRow(m: Message, state: ChatUiState, onShare: () -> Unit) {
     }
 }
 
-/** 表情：有 `drawable/sticker_<id>` 就画图，没有就出一个名字胶囊（第一版先这样）。 */
 @Composable
 private fun StickerBubble(id: String?) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val res = remember(id) {
-        if (id == null) 0 else ctx.resources.getIdentifier("sticker_$id", "drawable", ctx.packageName)
+    val sticker = id?.let { Stickers.byId[it] }
+    if (sticker == null) {
+        Text("［表情］${Stickers.label(id)}", color = LuluColors.accentDeep)
+        return
     }
-    if (res != 0) {
-        Image(
-            painter = androidx.compose.ui.res.painterResource(res),
-            contentDescription = Stickers.label(id),
-            modifier = Modifier.size(120.dp).clip(RoundedCornerShape(12.dp)),
+    var expanded by remember(id) { mutableStateOf(false) }
+    AnimatedSticker(sticker.id, Modifier.size(120.dp).clip(RoundedCornerShape(12.dp))
+        .clickable(onClickLabel = "放大表情") { expanded = true })
+    if (expanded) {
+        Dialog(onDismissRequest = { expanded = false }) {
+            AnimatedSticker(sticker.id, Modifier.size(300.dp)
+                .clickable(onClickLabel = "关闭预览") { expanded = false })
+        }
+    }
+}
+
+/** 每个气泡独立播放，离开消息列表时释放解码器。 */
+@Composable
+private fun AnimatedSticker(id: String, modifier: Modifier) {
+    androidx.compose.runtime.key(id) {
+        AndroidView(
+            modifier = modifier,
+            factory = { context ->
+                ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = Stickers.label(id)
+                    val animation = WebPDrawable.fromAsset(context, "stickers/$id.webp")
+                    animation.setLoopLimit(0)
+                    setImageDrawable(animation)
+                    if (!animation.isRunning) animation.start()
+                }
+            },
+            onReset = null,
+            onRelease = { view ->
+                (view.drawable as? WebPDrawable)?.stop()
+                view.setImageDrawable(null)
+            },
         )
-    } else {
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(LuluColors.accentSoft)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) { Text("［表情］${Stickers.label(id)}", fontSize = 14.sp, color = LuluColors.accentDeep) }
     }
 }
 

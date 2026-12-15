@@ -15,5 +15,4 @@ python3 tools/app_assets/build_sticker_drawables.py
 
 manifest 里加了表情就重跑这两个，别手改生成出来的文件。
 
-要动图的话，把 `web/assets/stickers/<id>.*.webp` 原图复制到 `app/src/main/assets/stickers/`，
-再给 App 加 Coil（支持 WebP 动图），见 [app/README.md](../../app/README.md)。
+聊天气泡的动态 WebP 由 Gradle 构建时直接从 `web/assets/stickers/` 打包，静态缩略图仅供选择面板使用。

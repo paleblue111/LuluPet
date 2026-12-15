@@ -42,17 +42,13 @@ app/src/main/java/com/lulu/pair/
 ## 已知的取舍
 
 - **没有常驻后台服务**。App 被杀就断线，重开按游标补收。两个人用的小工具，不值得为此付出电池和「后台被系统杀」的折腾。
-- **表情图还没导进 APK**。现在按 `sticker_<id>` 找 drawable，找不到就显示名字胶囊。导入方法见下。
+- 聊天气泡循环播放本地动态 WebP，点按放大；选择面板使用静态预览。
 - **没做本地数据库**。历史消息在服务器上，翻页用 HTTP（还没接）；当前只显示这一次连接收到的。
 - **深色模式**跟系统走，配色是暖纸的暗色版本。
 
 ## 导入表情图
 
-原项目的表情是动图 WebP，Android 的 `Image` 不播 WebP 动图（需要 Coil + 动图支持）。两条路：
-
-1. **静态图**（简单）：把 `web/assets/stickers/thumbs.*.webp` 的缩略图切出来，转成 WebP 放到
-   `app/src/main/res/drawable/sticker_<id>.webp`。
-2. **动图**（好看）：加 Coil 依赖，`AsyncImage` 播 WebP 动图，资源放 `assets/stickers/`。
+Gradle 的 `stickerAssets` 任务会将仓库 `web/assets/stickers/<id>.<hash>.webp` 原样打包成 `assets/stickers/<id>.webp`，跳过缩略图集。构建时需要完整仓库。新增表情后按 [素材生成说明](../tools/app_assets/README.md) 更新目录和面板预览。
 
 ## 测试
 

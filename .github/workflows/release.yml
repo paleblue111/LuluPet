@@ -46,6 +46,9 @@ jobs:
           LULU_KEY_PASSWORD: ${{ secrets.LULU_KEY_PASSWORD }}
         run: gradle assembleRelease --stacktrace
 
+      - name: 核对 APK 内的动态表情
+        run: python3 -I ../tools/app_assets/check_sticker_apk.py app/build/outputs/apk/release/app-release.apk
+
       - name: 重命名
         run: |
           cd app/build/outputs/apk/release

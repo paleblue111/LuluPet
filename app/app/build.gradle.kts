@@ -5,7 +5,23 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// 网页版资源带内容哈希；APK 内按稳定的表情 ID 寻址，避免复制一份动图进仓库。
+val stickerAssets = tasks.register<Sync>("stickerAssets") {
+    from(rootProject.file("../web/assets/stickers")) {
+        include("*.webp")
+        exclude("thumbs.*")
+        rename { it.substringBefore('.') + ".webp" }
+        into("stickers")
+    }
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    into(layout.buildDirectory.dir("generated/stickerAssets"))
+}
+
+tasks.named("preBuild") { dependsOn(stickerAssets) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/stickerAssets"))
+
     namespace = "com.lulu.pair"
     compileSdk = 35
 
@@ -13,8 +29,8 @@ android {
         applicationId = "com.lulu.pair"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
     }
 
     // 签名配置从环境变量读（CI 里由 Secrets 提供）；本地没有就只出未签名的包
@@ -65,6 +81,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.animated.webp)
 
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
