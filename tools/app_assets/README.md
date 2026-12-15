@@ -1,0 +1,18 @@
+# 给 Android 生成素材
+
+原项目的素材是为网页和桌面端准备的，Android 需要换一种形式。
+
+## 表情
+
+```bash
+# 目录：manifest → Stickers.kt（77 个，含拼音和分组）
+python3 tools/app_assets/build_sticker_catalog.py
+
+# 图：缩略图集 → res/drawable/sticker_<id>.webp（77 张，72px 静态帧）
+pip install Pillow
+python3 tools/app_assets/build_sticker_drawables.py
+```
+
+manifest 里加了表情就重跑这两个，别手改生成出来的文件。
+
+聊天气泡的动态 WebP 由 Gradle 构建时直接从 `web/assets/stickers/` 打包，静态缩略图仅供选择面板使用。

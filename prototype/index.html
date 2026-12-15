@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbf3ea">
+<title>噜噜信使 · UI 原型</title>
+<link rel="stylesheet" href="css/proto.css">
+</head>
+<body>
+<div class="stage">
+  <div class="phone" id="phone">
+    <div class="screen" id="screen">
+
+      <!-- 顶部：TA + 在线状态，右侧打开小工具 -->
+      <header class="topbar">
+        <button class="avatar-btn" type="button" id="avatar-btn" title="看看 TA">
+          <canvas class="avatar" id="partner-avatar" width="151" height="240" aria-hidden="true"></canvas>
+        </button>
+        <div class="who">
+          <div class="name-row"><span class="name" id="partner-name">噜妹</span><span class="online" id="online-dot"></span></div>
+          <div class="sub" id="partner-sub">在线 · 想你了</div>
+        </div>
+        <button class="icon-btn" type="button" id="drawer-btn" title="小工具" aria-label="小工具">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+        </button>
+      </header>
+
+      <!-- 状态条：TA 那边天气 / TA 当地时间 / 勿扰 -->
+      <div class="ribbon">
+        <div class="ribbon-scroll" id="ribbon">
+          <button class="chip weather" type="button" id="weather-chip" title="TA 那边的天气">
+            <span aria-hidden="true">🌤️</span><span id="weather-text">杭州 12° 多云</span>
+          </button>
+          <button class="chip" type="button" id="time-chip" title="TA 当地时间">
+            <span aria-hidden="true">🕒</span><span id="time-text">14:32</span>
+          </button>
+          <button class="chip dnd-chip" type="button" id="dnd-chip" hidden>
+            <span aria-hidden="true">💼</span><span id="dnd-chip-text">忙碌中 · 15:12 结束</span>
+          </button>
+        </div>
+        <span class="proto-badge">原型</span>
+      </div>
+
+      <!-- 消息流 -->
+      <main class="chat" id="chat" role="log" aria-label="聊天记录"></main>
+
+      <!-- 对方正在输入 -->
+      <div class="typing" id="typing" hidden>
+        <span class="t-dot"></span><span class="t-dot"></span><span class="t-dot"></span>
+      </div>
+
+      <!-- 输入区 -->
+      <div class="ai-banner" id="ai-banner" hidden>
+        <span class="ai-dot" aria-hidden="true">🍊</span>
+        <span>接下来这句是问小橘的，TA 也看得到</span>
+        <button class="ai-banner-x" type="button" id="ai-banner-x" aria-label="取消问小橘">✕</button>
+      </div>
+      <div class="composer" id="composer">
+        <button class="round-btn" type="button" id="sticker-btn" title="表情" aria-label="表情">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 14.2c1.6 2 5.2 2 6.8 0"/><circle cx="9" cy="9.6" r=".9" fill="currentColor" stroke="none"/><circle cx="15" cy="9.6" r=".9" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <div class="input-wrap">
+          <input id="input" type="text" placeholder="给噜妹说点什么…" maxlength="500" autocomplete="off">
+        </div>
+        <button class="round-btn ai-btn" type="button" id="ai-btn" title="问小橘（也可以直接打 @小橘）" aria-label="问小橘" aria-pressed="false">🍊</button>
+        <button class="round-btn heart-btn" type="button" id="heart-btn" title="送一颗爱心" aria-label="送一颗爱心">❤️</button>
+        <button class="round-btn send-btn" type="button" id="send-btn" title="发送" aria-label="发送" disabled>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5 19 5.5l-4 13.5-3.6-5.3-6.9-1.2Z"/></svg>
+        </button>
+      </div>
+
+      <!-- 遮罩 -->
+      <div class="scrim" id="scrim" hidden></div>
+
+      <!-- 表情面板 -->
+      <section class="sheet sticker-sheet" id="sticker-sheet" aria-label="表情" hidden>
+        <div class="grabber"></div>
+        <div class="sheet-head">
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg>
+            <input id="sticker-search" type="search" placeholder="搜表情：抱抱 / bb / baobao" autocomplete="off">
+          </div>
+          <button class="sheet-close" type="button" id="sticker-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="sheet-body">
+          <div id="sticker-quick"></div>
+          <div id="sticker-main"></div>
+        </div>
+      </section>
+
+      <!-- 勿扰面板 -->
+      <section class="sheet dnd-sheet" id="dnd-sheet" aria-label="勿扰" hidden>
+        <div class="grabber"></div>
+        <div class="sheet-head">
+          <h2>勿扰模式</h2>
+          <button class="sheet-close" type="button" id="dnd-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="sheet-body dnd-body">
+          <p class="hint">开着的这段时间，TA 发的东西先攒着；关掉时会收到一张「诚意清单」。</p>
+          <div class="label">心情</div>
+          <div class="mood-row" id="mood-row">
+            <button class="mood" data-mood="angry" type="button"><span>😤</span><b>生气中</b></button>
+            <button class="mood" data-mood="busy" type="button"><span>💼</span><b>忙碌中</b></button>
+            <button class="mood" data-mood="rest" type="button"><span>😴</span><b>休息中</b></button>
+            <button class="mood" data-mood="none" type="button"><span>🤐</span><b>不说原因</b></button>
+          </div>
+          <div class="label">时长</div>
+          <div class="dur-row" id="dur-row">
+            <button class="dur" data-min="30" type="button">30 分钟</button>
+            <button class="dur" data-min="60" type="button">1 小时</button>
+            <button class="dur" data-min="120" type="button">2 小时</button>
+            <button class="dur" data-min="480" type="button">今天为止</button>
+          </div>
+          <div class="sheet-actions">
+            <button class="btn ghost" type="button" id="dnd-cancel">取消</button>
+            <button class="btn primary" type="button" id="dnd-ok" disabled>开启勿扰</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TA 的资料卡 -->
+      <section class="sheet profile-sheet" id="profile-sheet" aria-label="TA 的资料" hidden>
+        <div class="grabber"></div>
+        <div class="sheet-head">
+          <h2>噜妹</h2>
+          <button class="sheet-close" type="button" id="profile-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="sheet-body">
+          <div class="profile-hero">
+            <canvas id="profile-avatar" width="170" height="240" aria-hidden="true"></canvas>
+            <div class="profile-lines">
+              <div class="p-row"><span>现在</span><b>在线 · 忙碌中</b></div>
+              <div class="p-row"><span>她那边</span><b>杭州 · 12° 多云 · 21:42</b></div>
+              <div class="p-row"><span>我们的第</span><b>38 天</b></div>
+            </div>
+          </div>
+          <div class="label">今天发过来的</div>
+          <div class="profile-count"><b>23</b> 条消息 · <b>7</b> 个表情 · <b>2</b> 颗爱心</div>
+          <div class="sheet-actions">
+            <button class="btn ghost" type="button" id="profile-nudge">叫 TA 喝水</button>
+            <button class="btn primary" type="button" id="profile-heart">送颗爱心</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 小工具抽屉 -->
+      <aside class="drawer" id="drawer" aria-label="小工具">
+        <div class="drawer-head">
+          <canvas class="avatar big" id="my-avatar" width="151" height="240" aria-hidden="true"></canvas>
+          <div class="who">
+            <div class="name">噜噜</div>
+            <div class="sub">和噜妹配对中 · 已连接</div>
+          </div>
+          <button class="sheet-close" type="button" id="drawer-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="drawer-body">
+
+          <div class="tool-card">
+            <div class="tool-head">
+              <span class="tool-icon">🍅</span>
+              <div class="tool-title"><b>番茄钟</b><span id="pomo-state">专注 25 分钟</span></div>
+              <button class="btn small primary" type="button" id="pomo-btn">开始</button>
+            </div>
+            <div class="pomo" id="pomo">
+              <div class="pomo-clock" id="pomo-clock">25:00</div>
+              <div class="pomo-bar"><span id="pomo-fill"></span></div>
+            </div>
+          </div>
+
+          <div class="tool-card">
+            <div class="tool-head">
+              <span class="tool-icon">🔔</span>
+              <div class="tool-title"><b>提醒</b><span>到点轻轻叫你一下</span></div>
+            </div>
+            <ul class="rem-list">
+              <li><span>💧</span><div><b>喝水</b><i>每 45 分钟</i></div><label class="switch"><input type="checkbox" checked><span></span></label></li>
+              <li><span>🧍</span><div><b>起来动动</b><i>每 60 分钟</i></div><label class="switch"><input type="checkbox" checked><span></span></label></li>
+              <li><span>💊</span><div><b>眼药水</b><i>14:00 · 21:00</i></div><label class="switch"><input type="checkbox"><span></span></label></li>
+            </ul>
+          </div>
+
+          <div class="tool-card">
+            <div class="tool-head">
+              <span class="tool-icon">🌙</span>
+              <div class="tool-title"><b>勿扰模式</b><span id="dnd-summary">关着</span></div>
+              <button class="btn small" type="button" id="dnd-open">设置</button>
+            </div>
+          </div>
+
+          <div class="tool-card weather-card">
+            <div class="tool-head">
+              <span class="tool-icon">🌤️</span>
+              <div class="tool-title"><b>我这里的天气</b><span>杭州 · 12° 多云 · 有点风</span></div>
+            </div>
+            <div class="weather-look">今天出门带件外套，晚上会降到 7°。</div>
+          </div>
+
+          <button class="drawer-link" type="button" id="settings-link">
+            <span>⚙️</span> 设置 <em>服务器、声音、表情快捷栏</em>
+          </button>
+          <div class="drawer-foot">噜噜信使 · v0.1 原型 · 只属于两个人</div>
+        </div>
+      </aside>
+
+      <!-- 设置页（整页，从右侧推入） -->
+      <section class="settings-page" id="settings-page" aria-label="设置" hidden>
+        <header class="set-head">
+          <button class="set-back" type="button" id="settings-back" aria-label="返回">‹ 返回</button>
+          <h1>设置</h1>
+          <span class="set-head-gap"></span>
+        </header>
+        <div class="set-body">
+
+          <div class="set-sec-title">账号</div>
+          <div class="set-card">
+            <div class="set-row">
+              <div class="set-label"><b>我</b><span>噜噜 · 已配对 38 天</span></div>
+              <button class="btn small" type="button" id="set-me">看看资料</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>对方</b><span>噜妹 · 现在在线</span></div>
+              <button class="btn small" type="button" id="set-partner">看看资料</button>
+            </div>
+          </div>
+
+          <div class="set-sec-title">服务器</div>
+          <div class="set-card">
+            <label class="set-field">
+              <span>服务器地址</span>
+              <input type="text" id="set-server" value="https://lulu.example.com" spellcheck="false">
+            </label>
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>连接状态</b><span id="set-conn">已连接 · 延迟 42 ms</span></div>
+              <span class="dot ok" id="set-conn-dot"></span>
+            </div>
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>配对码</b><span class="mono">K7M2 9PQA XR4T 8WND 3HFJ 6LBC</span></div>
+              <button class="btn small ghost" type="button" id="set-copy-code">复制</button>
+            </div>
+            <button class="set-danger" type="button" id="set-unpair">解除配对…</button>
+          </div>
+
+          <div class="set-sec-title">小橘（AI）</div>
+          <div class="set-card">
+            <div class="set-row">
+              <div class="set-label"><b>允许 @小橘</b><span>关掉后聊天里就没有小橘了</span></div>
+              <label class="switch"><input type="checkbox" id="set-ai-on" checked><span></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>服务地址</b><span>从地址读模型列表，不填就用手填的</span></div>
+              <button class="btn small" type="button" id="set-ai-url-edit">编辑</button>
+            </div>
+            <label class="set-field" id="set-ai-url-wrap" hidden>
+              <span>Base URL 或 models 地址</span>
+              <input type="text" id="set-ai-url" value="https://api.deepseek.com/v1/models" spellcheck="false">
+            </label>
+            <div class="set-row">
+              <div class="set-label"><b>模型</b><span id="set-ai-model-note">已从地址读到 3 个多模态模型</span></div>
+              <button class="btn small" type="button" id="set-ai-model">deepseek-chat</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>接口</b><span id="set-ai-api-note">按模型的默认接口走</span></div>
+              <button class="btn small" type="button" id="set-ai-api">Chat Completions</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>每天额度</b><span>不限</span></div>
+              <button class="btn small ghost" type="button" id="set-ai-quota">不限</button>
+            </div>
+            <div class="set-note">小橘的回答会保存在你们的聊天记录里，和别的消息一样。</div>
+          </div>
+
+          <div class="set-sec-title">聊天</div>
+          <div class="set-card">
+            <div class="set-row">
+              <div class="set-label"><b>表情快捷栏</b><span>现在装了 8 个</span></div>
+              <button class="btn small" type="button" id="set-quickbar">去编辑</button>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>发送爱心时的动画</b><span>关掉就只是发一颗心</span></div>
+              <label class="switch"><input type="checkbox" id="set-heart-anim" checked><span></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>显示已读回执</b><span>关掉后看不到 TA 读到哪儿</span></div>
+              <label class="switch"><input type="checkbox" id="set-read-receipt" checked><span></span></label>
+            </div>
+          </div>
+
+          <div class="set-sec-title">提醒</div>
+          <div class="set-card">
+            <div class="set-row">
+              <div class="set-label"><b>声音</b><span>新消息、提醒</span></div>
+              <label class="switch"><input type="checkbox" id="set-sound" checked><span></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>震动</b><span>手机放在口袋时</span></div>
+              <label class="switch"><input type="checkbox" id="set-vibrate" checked><span></span></label>
+            </div>
+            <div class="set-row">
+              <div class="set-label"><b>免打扰时段</b><span>这段时间不发通知</span></div>
+              <button class="btn small" type="button" id="set-quiet-hours">23:00 – 08:00</button>
+            </div>
+          </div>
+
+          <div class="set-sec-title">存储</div>
+          <div class="set-card">
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>本机聊天记录</b><span>12.4 MB · 3,208 条</span></div>
+              <button class="btn small ghost" type="button" id="set-clear-local">清理</button>
+            </div>
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>导出记录</b><span>存成一个文件，离线也能看</span></div>
+              <button class="btn small ghost" type="button" id="set-export">导出</button>
+            </div>
+          </div>
+
+          <div class="set-sec-title">关于</div>
+          <div class="set-card">
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>噜噜信使</b><span>v0.1 原型 · UI 原型阶段</span></div>
+            </div>
+            <div class="set-row set-row-tight">
+              <div class="set-label"><b>只属于你们两个人</b><span>数据在你们自己的服务器上</span></div>
+            </div>
+          </div>
+
+          <div class="set-foot">素材版权归原作者，仅供个人非商业使用</div>
+        </div>
+      </section>
+
+      <!-- 配对页 -->
+      <section class="pairing" id="pairing" aria-label="配对">
+        <div class="pair-inner">
+          <div class="pair-art">
+            <canvas id="pair-avatar-a" width="151" height="240"></canvas>
+            <span class="pair-heart">❤️</span>
+            <canvas id="pair-avatar-b" width="170" height="240"></canvas>
+          </div>
+          <h1>噜噜信使</h1>
+          <p class="pair-sub">只属于你们两个人的地方。<br>不用注册，接上自己的服务器就行。</p>
+          <label class="field"><span>服务器地址</span><input type="text" value="https://lulu.example.com" spellcheck="false"></label>
+          <label class="field"><span>配对码</span><input type="text" value="K7M2 9PQA XR4T 8WND 3HFJ 6LBC" spellcheck="false"></label>
+          <div class="seat-row">
+            <span class="seat-label">我是</span>
+            <button class="seat" type="button" data-seat="lulu" aria-pressed="true">噜噜</button>
+            <button class="seat" type="button" data-seat="lumei" aria-pressed="false">噜妹</button>
+          </div>
+          <button class="btn primary wide" type="button" id="pair-go">配对</button>
+          <button class="link" type="button" id="pair-skip">先看看聊天主页 →</button>
+          <div class="pair-foot">加到自己两个人的小圈子，不用给任何人看。</div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="js/catalog.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
