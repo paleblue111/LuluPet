@@ -162,11 +162,19 @@ export function createAssistant(db) {
         return stored;
       });
     },
-    finish(seat, key, answer, tokens) {
+    // 陪伴判断没有用户提问，不能把触发它的普通聊天标成问答。
+    beginCompanion(key, model, now) {
+      const count = sql.prepare(`SELECT COUNT(*) AS n FROM assistant_runs
+        WHERE seat='ai' AND started_at>=?`).get(now - 86400000).n;
+      if (count >= 6) return false;
+      return sql.prepare(`INSERT OR IGNORE INTO assistant_runs (seat,client_id,question_id,started_at,model,status)
+        VALUES ('ai',?,0,?,?,'running')`).run(key, now, model).changes === 1;
+    },
+    finish(seat, key, answer, tokens, noAnswer = "failed") {
       return transaction(() => {
         const stored = answer ? db.insert(answer) : null;
         sql.prepare(`UPDATE assistant_runs SET status=?,answer_id=?,input_tokens=?,output_tokens=? WHERE seat=? AND client_id=?`)
-          .run(stored ? "done" : "failed", stored ? +stored.id : null, tokens?.input ?? null, tokens?.output ?? null, seat, key);
+          .run(stored ? "done" : noAnswer, stored ? +stored.id : null, tokens?.input ?? null, tokens?.output ?? null, seat, key);
         return stored;
       });
     },

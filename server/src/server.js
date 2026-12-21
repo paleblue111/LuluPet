@@ -13,25 +13,31 @@ import { anthropicError } from "./anthropic.js";
 import { analyze, sensitive } from "./recall.js";
 import { createMemory, deviceHash } from "./memory.js";
 import { createAssistant } from "./assistant.js";
+import { createConversation } from "./conversation.js";
+import { createCompanion } from "./companion.js";
 import { createWeather } from "./weather.js";
 
 const HEARTBEAT_MS = 30_000;
 const offset = (v) => Number.isInteger(v) && Math.abs(v) <= 14 * 60 ? v : undefined;
 
-export function createApp({ config, db, log = console.log, weather = createWeather() }) {
+export function createApp({ config, db, log = console.log, weather = createWeather(), companionTiming }) {
   /** seat → { ws, typing }，一条连接一个人。 */
   const online = new Map();
   const nest = createAssistant(db);
   const memory = createMemory(db, nest.message, config.ai);
+  const conversation = createConversation();
   let activeRun = null;
+  const companion = createCompanion({ db, nest, memory, online, ai: config.ai, timing: companionTiming,
+    busy: () => !!activeRun, publish: msg => broadcast({ t: "msg", msg }), syncNest, log });
 
   function syncMemory() {
+    companion.reset();
     for (const [seat, conn] of online) {
       if (conn.memory && conn.ws.readyState === conn.ws.OPEN) {
         conn.ws.send(JSON.stringify(memory.snapshot(seat, conn.device)));
       }
     }
-    if (activeRun?.recall && !activeRun.recall()) activeRun.controller.abort();
+    if (activeRun && !activeRun.valid()) activeRun.controller.abort();
   }
 
   function syncNest() {
@@ -148,6 +154,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
           prev.ws.send(JSON.stringify({ t: "error", code: "replaced", message: "在别处打开了" }));
           prev.ws.close(4001, "replaced");
         }
+        companion.reset();
         online.set(seat, { ws, typing: false, connId, offsetMinutes: offset(m.offsetMinutes),
           wantsNest: m.nest === true, wantsWeather: m.weather === true, weatherDue: Infinity });
 
@@ -194,6 +201,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
         }
         if (stored.kind === "location") updateWeather(otherSeat(seat));
         if (stored.kind === "text" && !stored.unverified && memory.extract(seat, actor, stored)) syncMemory();
+        companion.message(stored);
         return;
       }
 
@@ -205,7 +213,10 @@ export function createApp({ config, db, log = console.log, weather = createWeath
 
       if (m.t === "typing") {
         const me = online.get(seat);
-        if (me) me.typing = !!m.on;
+        if (me && me.typing !== !!m.on) {
+          me.typing = !!m.on;
+          companion.typing(me.typing);
+        }
         broadcastPresence();
         return;
       }
@@ -214,7 +225,11 @@ export function createApp({ config, db, log = console.log, weather = createWeath
         const { aiEnabled } = m.settings ?? {};
         if (typeof aiEnabled === "boolean") {
           db.setSetting("aiPrefs", { aiEnabled });
-          if (!aiEnabled) activeRun?.controller.abort();
+          if (!aiEnabled) {
+            companion.reset();
+            conversation.clear();
+            activeRun?.controller.abort();
+          }
           broadcast({ t: "settings", settings: publicSettings(db.settings()) });
         }
         return;
@@ -223,6 +238,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
       const conn = online.get(seat);
       const supportsNest = conn.wantsNest;
       if (supportsNest && m.t === "memory.open") {
+        if (conn.device !== deviceHash(m.device)) companion.reset();
         conn.device = deviceHash(m.device);
         conn.memory = true;
         if (memory.tick()) syncMemory();
@@ -231,6 +247,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
       }
       if (conn.memory && m.t === "memory.bind") {
         if (!memory.bind(seat, conn.device, m.code)) return fail("memory", "设备码错误、已使用或已过期，请检查角色");
+        conversation.revoke();
         syncMemory();
         return;
       }
@@ -241,6 +258,8 @@ export function createApp({ config, db, log = console.log, weather = createWeath
           reply(memory.snapshot(seat, conn.device));
           return fail("memory", error);
         }
+        if (["pause", "correct", "reject", "forget", "allow"].includes(m.op) ||
+            (m.op === "consent" && ["context", "recent", "companion"].includes(m.mode))) conversation.revoke();
         syncMemory();
         return;
       }
@@ -285,11 +304,14 @@ export function createApp({ config, db, log = console.log, weather = createWeath
         if (m.smart != null && (!["auto", "lookup"].includes(m.smart) || !conn.memory || !memory.bound(seat, conn.device) || source || usingMemory)) {
           return fail("bad-memory", "需要绑定设备后才能智能回忆，不可混用手动引用");
         }
+        const multi = supportsNest && m.conversation === true && !source && !usingMemory && m.smart !== "lookup";
+        const withChat = multi && m.recent === true;
         const ack = msg => reply({ t: "ack", clientId: `ask-${clientId}`, msg });
         const prior = nest.run(seat, clientId);
         if (prior) {
           const original = nest.message(String(prior.question_id));
-          if (original.text !== text || original.smart !== (m.smart ?? undefined) || prior.source_id !== (source ? +source.id : null) ||
+          if (original.text !== text || !!original.conversation !== multi || !!original.recent !== withChat ||
+              original.smart !== (m.smart ?? undefined) || prior.source_id !== (source ? +source.id : null) ||
               original.memoryId !== (m.memoryId ?? undefined) || original.memoryRevision !== (m.memoryRevision ?? undefined)) {
             return fail("duplicate", "请求编号已使用");
           }
@@ -298,8 +320,12 @@ export function createApp({ config, db, log = console.log, weather = createWeath
           if (prior.status === "running") return;
           return reply({ t: "ai.error", clientId, error: "上次回答未完成，未重复调用" });
         }
+        const shared = multi ? companion.context() : null;
+        companion.reset();
         const ai = config.ai;
         const question = wire({ from: seat, kind: "text", ts: Date.now(), v: 1, text });
+        if (multi) question.conversation = true;
+        if (withChat) question.recent = true;
         let selection;
         if (m.smart) {
           if (sensitive(text)) return fail("sensitive", "问题可能含敏感信息，请先移除");
@@ -307,7 +333,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
           if (memory.tick()) syncMemory();
           question.smart = m.smart;
           let q;
-          try { q = analyze(text, seat, m.zone, question.ts); }
+          try { q = analyze(text, seat, m.zone, question.ts, multi && conversation.hasTurns(true, withChat, shared)); }
           catch { return fail("zone", "无法识别设备时区"); }
           if (m.smart === "lookup" || q.local) {
             const result = memory.lookup(seat, conn.device, q);
@@ -331,17 +357,27 @@ export function createApp({ config, db, log = console.log, weather = createWeath
         if (source) Object.assign(question, { sourceId: source.id, replyTo: source.text });
         if (usingMemory) Object.assign(question, { memoryId: m.memoryId, memoryRevision: m.memoryRevision });
         if (selection) question.memoryRefs = selection.chosen;
+        const recent = withChat ? memory.recent(seat, conn.device) : [];
+        if (!recent) return fail("bad-memory", "近期聊天未获双方授权，请刷新后重试");
+        const turn = multi ? conversation.start({ seat, question: text, smart: m.smart === "auto",
+          recent: withChat, usedChat: recent.length > 0, memoryExpires: selection?.expires, companion: shared }) : null;
+        const valid = () => (!turn || turn.valid()) && (!recall || !!recall());
+        const messages = buildMessages({ source, memory: recall?.(), question: text, history: turn?.history, recent, companion: shared?.text,
+          systemPrompt: systemPrompt({ meName: SEAT_NAMES[seat], partnerName: SEAT_NAMES[otherSeat(seat)] }), askerName: SEAT_NAMES[seat] });
         const stored = nest.begin(seat, clientId, question, source, ai.model);
         ack(stored);
         broadcast({ t: "msg", msg: stored }, seat);
         const controller = new AbortController();
-        activeRun = { controller, recall, promise: runAI(seat, clientId, text, source, reply, ws, controller.signal, recall, selection?.chosen) };
+        activeRun = { controller, valid, promise: runAI({ seat, clientId, source, reply, ws, signal: controller.signal,
+          messages, valid, turn, refs: selection?.chosen }) };
+        let answer;
         try {
-          await activeRun.promise;
+          answer = await activeRun.promise;
         } finally {
           activeRun = null;
           syncNest();
         }
+        if (turn && answer) companion.answered(answer, turn);
         return;
       }
       fail("unknown-t", `不认识的 t: ${m.t}`);
@@ -349,6 +385,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
 
     ws.on("close", () => {
       if (seat && online.get(seat)?.connId === connId) {
+        companion.reset();
         online.delete(seat);
         broadcastPresence();
         log(`[ws] ${seat} 下线`);
@@ -393,24 +430,22 @@ export function createApp({ config, db, log = console.log, weather = createWeath
     });
   }
 
-  async function runAI(seat, clientId, question, source, reply, ws, signal, recall, refs) {
+  async function runAI({ seat, clientId, source, reply, ws, signal, messages, valid, turn, refs }) {
     const ai = config.ai;
-    const meName = SEAT_NAMES[seat];
-    const partnerName = SEAT_NAMES[otherSeat(seat)];
     reply({ t: "ai.start", clientId, model: ai.model, by: seat });
     let tokens, answer;
     let failure = "回答未完成，请稍后再试";
     try {
       const text = await streamChat({
         ai, signal: AbortSignal.any([signal, AbortSignal.timeout(ai.timeoutMs)]),
-        messages: buildMessages({ source, memory: recall?.(), question, systemPrompt: systemPrompt({ meName, partnerName }), askerName: meName }),
+        messages,
         onDelta: text => {
-          if (!signal.aborted && (!recall || recall())) reply({ t: "ai.delta", clientId, text });
+          if (!signal.aborted && valid()) reply({ t: "ai.delta", clientId, text });
         },
         onUsage: usage => { tokens = usage; },
       });
       signal.throwIfAborted();
-      if (recall && !recall()) throw new Error("记忆已变更");
+      if (!valid()) throw new Error("记忆已变更");
       answer = wire({ from: "ai", kind: "text", ts: Date.now(), v: 1, text, character: "ai" });
       answer.ai = { model: ai.model, by: seat };
       if (source) answer.sourceId = source.id;
@@ -429,8 +464,10 @@ export function createApp({ config, db, log = console.log, weather = createWeath
       if (current?.readyState === 1) current.send(JSON.stringify({ t: "ai.error", clientId, error: failure }));
       return;
     }
+    turn?.finish(stored.text);
     reply({ t: "ai.done", clientId, msg: stored });
     broadcast({ t: "msg", msg: stored }, online.get(seat)?.ws === ws ? seat : null);
+    return stored;
   }
 
   return {
@@ -441,7 +478,7 @@ export function createApp({ config, db, log = console.log, weather = createWeath
       clearInterval(reminders);
       activeRun?.controller.abort();
       for (const ws of wss.clients) ws.terminate();
-      const pending = activeRun?.promise ?? Promise.resolve();
+      const pending = Promise.allSettled([activeRun?.promise, companion.close()]);
       wss.close(() => http.close(() => pending.then(resolve, resolve)));
     }),
     online,

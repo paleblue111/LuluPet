@@ -8,7 +8,7 @@ import { MAX_TEXT } from "../../functions/vendor/wire.js";
 const DAY = 86400000;
 const digest = value => createHash("sha256").update(value).digest("hex");
 const subjects = { ...SEAT_NAMES, both: "两个人" };
-const modes = ["extract", "history", "context"];
+const modes = ["extract", "history", "context", "recent", "companion"];
 const schema = `
 CREATE TABLE IF NOT EXISTS memory_devices (
   seat TEXT PRIMARY KEY, device TEXT UNIQUE, ticket TEXT, deadline INTEGER
@@ -62,7 +62,7 @@ export function createMemory(db, message, ai, clock = Date.now) {
   if (db.getSetting("memoryScope") !== scope) {
     sql.exec(`UPDATE memories SET card=json_set(card,'$.grants',json('{}')), revision=revision+1
       WHERE card IS NOT NULL AND json_extract(card,'$.grants') <> '{}'`);
-    sql.exec("DELETE FROM memory_consents WHERE mode='context'");
+    sql.exec("DELETE FROM memory_consents WHERE mode IN ('context','recent','companion')");
     db.setSetting("memoryScope", scope);
   }
 
@@ -217,7 +217,7 @@ export function createMemory(db, message, ai, clock = Date.now) {
       if (mode === "extract") clearSuggestions();
       return;
     }
-    if (mode === "context" && (!provider || m.scope !== scope)) return "模型服务已变化，请重新确认";
+    if (["context", "recent", "companion"].includes(mode) && (!provider || m.scope !== scope)) return "模型服务已变化，请重新确认";
     const now = clock();
     if (m.since != null && (mode !== "history" || !Number.isSafeInteger(m.since) || m.since < 0 || m.since > now)) return "历史起点不正确";
     const after = m.since == null ? sql.prepare("SELECT COALESCE(MAX(id),0) n FROM messages").get().n : 0;
@@ -238,17 +238,41 @@ export function createMemory(db, message, ai, clock = Date.now) {
     return true;
   }
 
+  // 独立于本地历史回忆。只取双方开启后由绑定设备发送的普通文字，排除记忆来源。
+  function recent(seat, hash) {
+    const rule = policy("recent");
+    if (!rule || !provider || !bound(seat, hash)) return null;
+    const rows = sql.prepare(`SELECT m.id,m.seat,json_extract(m.payload,'$.text') AS text FROM messages m
+      WHERE m.id>? AND m.ts>=? AND m.kind='text' AND m.seat IN ('lulu','lumei')
+      AND json_extract(m.payload,'$.unverified') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM assistant_runs r WHERE r.question_id=m.id)
+      AND NOT EXISTS (SELECT 1 FROM memory_exclusions x WHERE x.source_id=m.id)
+      ORDER BY m.ts DESC,m.id DESC LIMIT 50`).all(rule.after, Math.max(rule.since, clock() - DAY));
+    const sources = new Set(list.all().map(row => JSON.parse(row.card).sourceId));
+    const chat = [];
+    let bytes = 2;
+    for (const row of rows) {
+      if (sources.has(String(row.id)) || sensitive(row.text)) continue;
+      const item = { 说话人: SEAT_NAMES[row.seat], 原话: row.text };
+      bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (bytes > 6000) break;
+      chat.push(item);
+    }
+    return chat.reverse();
+  }
+
   function suggestions(seat, hash, q) {
     if (!provider || !bound(seat, hash) || !policy("context") || q.history) return null;
     const cards = list.all().map(present).filter(c => c.allowed.length === 2 && !sensitive(c.title));
     const chosen = [];
-    let bytes = 2;
+    let expires = Infinity, bytes = 2;
     for (const card of rankCards(cards, q, seat, true)) {
       const data = recall(seat, hash, card.id, card.revision);
       if (!data) continue;
       const size = Buffer.byteLength(JSON.stringify(data)) + 1;
       if (bytes + size > 600) continue;
       chosen.push({ id: card.id, revision: card.revision, sourceId: card.sourceId });
+      expires = Math.min(expires, card.deadline ?? Infinity);
       bytes += size;
       if (chosen.length === 3) break;
     }
@@ -259,11 +283,20 @@ export function createMemory(db, message, ai, clock = Date.now) {
       const data = chosen.map(c => recall(seat, hash, c.id, c.revision));
       return data.every(Boolean) ? data : null;
     };
-    return { chosen, resolve };
+    return { chosen, resolve, expires };
   }
 
   return {
-    bind, bound, tick, recall, extract, suggestions,
+    bind, bound, tick, recall, extract, suggestions, recent,
+    companion(online, rows) {
+      const rule = policy("companion");
+      if (!provider || !rule || !SEATS.every(seat => bound(seat, online.get(seat)?.device))) return false;
+      if (!rows.length) return true;
+      const sources = new Set(list.all().map(row => JSON.parse(row.card).sourceId));
+      const excluded = sql.prepare("SELECT 1 FROM memory_exclusions WHERE source_id=?");
+      return rows.every(m => +m.id > rule.after && m.ts >= rule.since && !m.unverified &&
+        !sources.has(m.id) && !excluded.get(+m.id));
+    },
     lookup(seat, hash, q) {
       if (!bound(seat, hash)) return null;
       return localAnswer(sql, list.all().map(present), q, policy("history"), clock());
@@ -278,7 +311,7 @@ export function createMemory(db, message, ai, clock = Date.now) {
         });
     },
     snapshot(seat, hash) {
-      return { t: "memory", bound: bound(seat, hash), provider, scope, smart: true,
+      return { t: "memory", bound: bound(seat, hash), provider, scope, smart: true, conversation: true, companion: true,
         permissions: consents.all().map(({ seat, mode, since }) => ({ seat, mode, since })), cards: list.all().map(present) };
     },
     change(seat, hash, m) {

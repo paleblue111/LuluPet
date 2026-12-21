@@ -69,7 +69,12 @@ internal fun ChatHeader(state: ChatUiState, onNest: () -> Unit, onSettings: () -
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(state.partnerName, style = MaterialTheme.typography.titleLarge, fontSize = 19.sp, lineHeight = 25.sp)
-                    Text(if (online && state.partner.typing) "正在输入…" else connLine(state),
+                    val status = when {
+                        online && state.partner.typing -> "正在输入…"
+                        online && state.aiEnabled && state.memory?.bound == true && state.memory.joint("companion") -> "在线 · 🍊 陪伴已开启"
+                        else -> connLine(state)
+                    }
+                    Text(status,
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -105,14 +110,21 @@ internal fun Composer(
     val ready = state.input.isNotBlank()
     Surface(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 4.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp)) {
-            if (state.aiMode) {
+            if (state.asksAi) {
                 val notice = when {
                     state.smartAsk && !state.aiConfigured -> "仅查本地回忆 · 双方可见"
+                    state.memory?.conversation == true -> buildString {
+                        append("模型可见 30 分钟内最多 10 轮问答")
+                        if (state.recentChat) append("、近期聊天")
+                        if (state.smartAsk && state.memory.joint("context")) append("、授权记忆")
+                        append(" · 双方可见")
+                    }
                     state.smartAsk && state.memory?.joint("context") == true -> "可能引用双方授权的记忆 · 双方可见"
                     state.smartAsk -> "回忆在本地查找，其他问题仅发送本次提问"
+                    state.memory == null -> "提问会发送给模型 · 双方可见"
                     else -> "只向模型发送本次问题 · 双方可见"
                 }
-                Text(notice, color = colors.primary,
+                Text("问小橘 · $notice", color = colors.primary,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 10.dp, bottom = 7.dp))
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
@@ -122,7 +134,7 @@ internal fun Composer(
                         if (stickerOpen) Icon(Icons.Rounded.Close, "收起表情", tint = colors.primary)
                         else Icon(Icons.Outlined.SentimentSatisfied, "表情", tint = colors.onSurfaceVariant)
                     }
-                    val hint = if (state.aiMode) "问小橘…" else "给${state.partnerName}发消息…"
+                    val hint = if (state.asksAi) "问小橘…" else "给${state.partnerName}发消息…"
                     BasicTextField(
                         value = state.input, onValueChange = onInput, maxLines = 4,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
@@ -139,9 +151,9 @@ internal fun Composer(
                         },
                     )
                     if (state.aiEnabled) IconButton(onClick = onAiToggle, modifier = Modifier.semantics {
-                        contentDescription = if (state.aiMode) "退出小橘" else "问小橘"
+                        contentDescription = if (state.asksAi) "退出小橘" else "问小橘"
                     }) {
-                        Box(Modifier.size(36.dp).background(if (state.aiMode) colors.primaryContainer else Color.Transparent,
+                        Box(Modifier.size(36.dp).background(if (state.asksAi) colors.primaryContainer else Color.Transparent,
                             CircleShape), contentAlignment = Alignment.Center) { Text("🍊", fontSize = 20.sp) }
                     }
                 }

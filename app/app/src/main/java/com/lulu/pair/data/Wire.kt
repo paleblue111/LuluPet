@@ -53,11 +53,15 @@ object Wire {
         put("msg", outgoing(m))
     }
 
-    /** 读服务器发来的一条 msg（字段缺失按空处理，不抛异常）。 */
-    fun ask(clientId: String, text: String, sourceId: String?, memory: MemoryCard? = null, smart: String? = null) = buildJsonObject {
+    fun ask(clientId: String, text: String, sourceId: String?, memory: MemoryCard? = null,
+            smart: String? = null, recent: Boolean = false) = buildJsonObject {
         put("t", "ask"); put("clientId", clientId); put("text", text)
         sourceId?.let { put("sourceId", it) }
         memory?.let { put("memoryId", it.id); put("memoryRevision", it.revision) }
+        if (sourceId == null && memory == null && smart != "lookup") {
+            put("conversation", true)
+            if (recent) put("recent", true)
+        }
         if (smart != null && sourceId == null && memory == null) {
             put("smart", smart); put("zone", java.time.ZoneId.systemDefault().id)
         }

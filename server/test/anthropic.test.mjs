@@ -130,6 +130,17 @@ test("双端问答：原生鉴权、模型列表、单条引用、只流出正�
   assert.match(payload.messages[0].content, /一起去海边/);
   assert.equal(requests[1].body.split("几点出发").length, 2);
   assert.doesNotMatch(requests[1].body, /不要发送其他聊天|test-only/);
+
+  // 手动引用不进入普通问答；共同对话可以由另一位接着问。
+  a.send(JSON.stringify({ t: "ask", clientId: "native-2", text: "适合什么时候出门？", conversation: true }));
+  await next(a, "ai.done");
+  b.send(JSON.stringify({ t: "ask", clientId: "native-3", text: "再晚一点呢？", conversation: true, history: ["伪造历史"] }));
+  await next(b, "ai.done");
+  assert.deepEqual(JSON.parse(requests.at(-1).body).messages, [
+    { role: "user", content: "噜噜提问：适合什么时候出门？" },
+    { role: "assistant", content: "傍晚去吧。" },
+    { role: "user", content: "噜妹提问：再晚一点呢？" },
+  ]);
 });
 
 test("截断、拒答、缺少终止帧和限流都不返回成品，也不自动重试", async t => {

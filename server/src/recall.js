@@ -72,13 +72,16 @@ const topics = [
   /生日/, /纪念日/, /电影|想看|看过/, /愿望|心愿/,
 ];
 
-export function analyze(question, seat, zone, now = Date.now()) {
-  const text = clean(question).replace(/^@(?:小橘|ai)/, "");
+// 有可接续的问答时，「你刚才说的第二家」指向小橘，不是去翻两个人的聊天。
+const followUp = /(?:你|小橘)(?:刚才|刚刚|刚|上面|之前|上次)?(?:说的|说过|提过|提到|推荐的|回答的)|(?:刚才|刚刚|上面|上一条|上一个回答)(?:你)?(?:说的|提到|那个|的第)|我(?:刚刚|刚才|刚|上一条)问/;
+
+export function analyze(question, seat, zone, now = Date.now(), hasTurns = false) {
+  const text = clean(question).replace(/^(?:嘿|嗨|喂|哈喽|你好|在吗|早安|晚安|hi|hello)?[，,。!！?？：:]*(?:@(?:小橘|ai)|小橘(?!子))[，,。!！?？：:]*/, "");
   const subject = text.includes("我们") || (text.includes("噜妹") && text.includes("噜噜")) ? "both"
     : text.includes("噜妹") ? "lumei" : text.includes("噜噜") ? "lulu"
     : /她|他|对方/.test(text) ? otherSeat(seat) : /^我|给我|帮我/.test(text) ? seat : null;
   const history = /上个?月|本月|这个月|上周|本周|这周|去年|今年|昨天|前天|上次|以前|之前|当时|说过|提过|说的|聊过|\d月/.test(text);
-  const local = !/推荐|建议|帮.*(?:选|安排|计划|设计)|怎么做|规划|适合/.test(text) &&
+  const local = !(hasTurns && followUp.test(text)) && !/推荐|建议|帮.*(?:选|安排|计划|设计)|怎么做|规划|适合/.test(text) &&
     (history || /还记得|回忆|查一下|记了什么|(?:喜欢|爱吃|爱喝|想吃|想喝|想去|偏好|生日|纪念日|愿望|不吃|不喝).*(?:什么|哪|几|多少|是啥|吗|\?)/.test(text));
   const keywords = text.replace(/(?:20\d\d年)?\d{1,2}月|上个?月|本月|这个月|上周|本周|这周|去年|今年|昨天|前天|今天|上次|以前|之前|当时|噜妹|噜噜|我们|对方|小橘|什么|哪里|哪个|多少|时候|还记得|回忆|查一下|说过|说的|提过|聊过|记了|最喜欢|喜欢|爱吃|爱喝|想吃|想喝|想去|想看|偏好|有没有|那家|那个|叫做|叫什么|叫|记得|名字|想试试|试试|聊了|哪天|有关|关于|提到|[你我他她说过的了是吗呢呀啊吧在要想去吃喝哪啥几，。！、？?!,:]/g, " ").trim().split(/\s+/).filter(Boolean);
   return { text, subject, history, local, keywords, topics: topics.filter(re => re.test(text)), ...rangeFor(text, zone, now) };

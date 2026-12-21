@@ -90,8 +90,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("🍊", style = MaterialTheme.typography.titleLarge)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("允许 @小橘", style = MaterialTheme.typography.titleMedium)
-                        Text("双方共用问答开关。自动引用需在长期记忆中单独授权。关闭不影响本地回忆和清单。",
+                        Text("允许呼叫小橘", style = MaterialTheme.typography.titleMedium)
+                        Text("直接喊「小橘」或点 🍊 提问。陪伴型在小窝 → 长期记忆 → 记忆授权开启。关闭问答会暂停陪伴。",
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     Switch(checked = state.aiEnabled, onCheckedChange = null)

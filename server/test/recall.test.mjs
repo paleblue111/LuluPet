@@ -25,6 +25,18 @@ function fixture(t) {
   return { db, mem, book, change, permit, both, say, ask };
 }
 
+test("直接呼叫小橘不干扰本地回忆的人物和关键词，普通提及保留", () => {
+  const ask = "我之前说过想吃什么？";
+  for (const call of ["小橘", "小橘，", "嘿，小橘！", "你好小橘 ", "＠小橘：", "@AI "]) {
+    const query = q(call + ask);
+    assert.equal(query.text, q(ask).text);
+    assert.deepEqual(query.keywords, q(ask).keywords);
+    assert.equal(query.subject, "lulu");
+    assert.equal(query.local, true);
+  }
+  assert.equal(q("小橘子好吃吗").text, "小橘子好吃吗");
+});
+
 test("提取只接受明确的偏好、愿望、日期和经历，排除临时、转述、敏感及非文字", () => {
   const extract = text => candidate({ from: "lulu", kind: "text", text });
   assert.equal(extract("我不喜欢吃辣").kind, "preference");
@@ -88,6 +100,54 @@ test("跨年按当地自然月、说话人和双方范围交集找原话；短�
   assert.equal(ask(question).sources.length, 0);
   const march = analyze("上个月聊过什么", "lulu", "America/New_York", Date.parse("2026-04-10"));
   assert.equal(march.end - march.start, 31 * 86400000 - 3600000);
+});
+
+test("陪伴型不能回溯、冒用授权或沿用旧模型授权，后台调用额度跨重启保留", t => {
+  const { db, mem, change, permit, both, say } = fixture(t);
+  const online = new Map(Object.entries(users).map(([seat, device]) => [seat, { device }]));
+  const old = say("昨天的聊天");
+  assert.ok(change("lulu", { op: "consent", mode: "companion", scope: "wrong", value: true }));
+  assert.ok(permit("companion", "lulu", true, 0));
+  both("companion");
+  assert.equal(mem.companion(online, [old]), false);
+  const msg = say("今天的新聊天");
+  assert.ok(mem.companion(online, [msg]));
+  const nest = createAssistant(db);
+  for (let i = 0; i < 6; i++) assert.ok(nest.beginCompanion(`call-${i}`, "fake", now));
+  assert.equal(createAssistant(db).beginCompanion("later", "fake", now + 1000), false);
+  assert.ok(nest.beginCompanion("later", "fake", now + 86400001));
+  const next = createMemory(db, nest.message, { ...ai, model: "other" }, () => now);
+  assert.equal(next.companion(online, [msg]), false);
+});
+
+test("近期聊天独立双授权，不回溯，不带入记忆来源、问答、敏感或未绑定消息，切换模型清空授权", t => {
+  const { db, mem, change, permit, both, say } = fixture(t);
+  const recent = () => mem.recent("lulu", users.lulu);
+  both("history", 0); both("context");
+  assert.equal(recent(), null);
+  assert.ok(change("lulu", { op: "consent", mode: "recent", scope: "wrong", value: true }));
+  assert.ok(permit("recent", "lulu", true, 0));
+  permit("recent");
+  say("单方开启期间");
+  assert.equal(recent(), null);
+  permit("recent", "lumei");
+  assert.equal(mem.recent("lulu", null), null);
+  say("我想去海边");
+  say("验证码 123456");
+  say("小橘的回复", "ai");
+  db.insert({ from: "lulu", kind: "text", ts: now, text: "旧端", unverified: true });
+  db.insert({ from: "lulu", kind: "location", ts: now, text: "位置" });
+  const source = say("分享的记忆");
+  change("lulu", { op: "create", id: "private", sourceId: source.id, kind: "fact", subject: "both", title: source.text });
+  say("那周末去吧", "lulu");
+  assert.deepEqual(recent(), [{ 说话人: "噜妹", 原话: "我想去海边" }, { 说话人: "噜噜", 原话: "那周末去吧" }]);
+  for (let i = 0; i < 60; i++) say(`聊天${i}`);
+  assert.equal(recent().length, 50);
+  assert.equal(recent()[0].原话, "聊天10");
+  for (let i = 0; i < 5; i++) say("喵".repeat(500));
+  assert.ok(Buffer.byteLength(JSON.stringify(recent())) <= 6000);
+  const next = createMemory(db, createAssistant(db).message, { ...ai, model: "other" }, () => now);
+  assert.equal(next.recent("lulu", users.lulu), null);
 });
 
 test("拒绝和遗忘的来源不再进入智能回忆；重新同意不会复活", t => {

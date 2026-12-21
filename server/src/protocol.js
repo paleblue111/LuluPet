@@ -5,9 +5,10 @@
 //   { t: "send",   clientId?, msg: {kind, text?, stickerId?, remind?, replyTo?, ackOf?, answer?} }
 //   { t: "read",   ts }
 //   { t: "typing" }
-//   { t: "ask", text, clientId, sourceId? | memoryId? + memoryRevision? | smart? + zone? }
+//   { t: "ask", text, clientId, sourceId? | memoryId? + memoryRevision? | smart? + zone?, conversation?, recent? }
 //   smart: "lookup" 只在本地查找；"auto" 可按双方授权选择已确认记忆。手动引用优先，不混用。
-//   { t: "memory.change", op: "consent", mode: "extract" | "history" | "context", value, since?, scope? }
+//   conversation 接续普通问答；recent 另需双方授权才可提供近期聊天。
+//   { t: "memory.change", op: "consent", mode: "extract" | "history" | "context" | "recent" | "companion", value, since?, scope? }
 //   { t: "nest.change", op, id, revision?, kind?, title?, sourceId?, remindAt?, value? }
 //   { t: "nest.find", query } | { t: "nest.around", id }
 //   { t: "ping" }

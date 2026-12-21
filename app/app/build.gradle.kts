@@ -37,8 +37,8 @@ android {
         applicationId = "com.lulu.pair"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.0"
+        versionCode = 6
+        versionName = "0.3.0"
     }
 
     // 签名配置从环境变量读（CI 里由 Secrets 提供）；本地没有就只出未签名的包

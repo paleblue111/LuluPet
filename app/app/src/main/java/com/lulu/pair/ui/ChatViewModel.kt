@@ -32,6 +32,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 
+// 普通提及（如「我问过小橘了」）不触发，直接呼唤不要求名字后留空格。
+private val xiaojuCall = Regex(
+    """[@＠](?:小橘|ai(?![a-z0-9_.]))|(?:^|[\s　，,。!！?？：:；;])(?:嘿|嗨|喂|哈喽|你好|在吗|早安|晚安|hi|hello)?小橘(?!子)""",
+    RegexOption.IGNORE_CASE,
+)
+
 /** 一屏界面需要的全部状态。 */
 data class ChatUiState(
     val paired: Boolean = false,
@@ -49,12 +55,17 @@ data class ChatUiState(
     val aiConfigured: Boolean = false,
     val results: TextResults? = null,
     val input: String = "",
-    val aiMode: Boolean = false,
+    val aiMode: Boolean? = null,  // null 自动识别；点 🍊 后以本条手动选择为准
     val aiStreaming: String? = null,      // 流式中的小橘文本
     val aiStreamingModel: String? = null,
     val error: String? = null,
 ) {
+    val asksAi: Boolean get() = aiEnabled && (aiMode ?: xiaojuCall.containsMatchIn(input))
+    fun toggleAsk() = copy(aiMode = !asksAi)
+    fun withInput(text: String) = copy(input = Wire.clampText(text), aiMode = if (text.isBlank()) null else aiMode)
+
     val smartAsk: Boolean get() = memory?.let { it.bound && (it.joint("history") || it.joint("context")) } == true
+    val recentChat: Boolean get() = memory?.let { it.conversation && it.bound && it.joint("recent") } == true
     val askBlock: String? get() = when {
         conn !is ConnState.Online -> "请连接服务器后再问小橘"
         !nestSupported -> "请先升级服务器，旧版本会附带聊天历史"
@@ -134,7 +145,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     nestSupported = ev.nest, aiConfigured = ev.aiConfigured, nest = if (ev.nest) it.nest else null) }
                 ev.settings?.let { st ->
                     val enabled = st["aiEnabled"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
-                    if (enabled != null) _state.update { it.copy(aiEnabled = enabled, aiMode = enabled && it.aiMode) }
+                    if (enabled != null) _state.update { it.copy(aiEnabled = enabled, aiMode = if (enabled) it.aiMode else null) }
                 }
             }
             is PairSocket.Event.Memory -> _state.update { state ->
@@ -149,7 +160,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is PairSocket.Event.Results -> _state.update { it.copy(results = ev.results) }
             is PairSocket.Event.Settings -> {
                 store.aiEnabled = ev.enabled
-                _state.update { it.copy(aiEnabled = ev.enabled, aiMode = it.aiMode && ev.enabled) }
+                _state.update { it.copy(aiEnabled = ev.enabled, aiMode = if (ev.enabled) it.aiMode else null) }
             }
             is PairSocket.Event.Msg -> {
                 val msg = Wire.message(ev.json) ?: return
@@ -222,28 +233,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /* ---------- 发送 ---------- */
 
     fun setInput(text: String) {
-        _state.update { it.copy(input = Wire.clampText(text)) }
+        _state.update { it.withInput(text) }
         socket?.typing(text.isNotEmpty())
     }
 
-    fun toggleAiMode() = _state.update { it.copy(aiMode = !it.aiMode) }
-    fun clearAiMode() = _state.update { it.copy(aiMode = false) }
+    fun toggleAiMode() = _state.update { it.toggleAsk() }
 
-    /** 发送输入框里的内容；问小橘还是普通消息由 aiMode 或 @小橘 决定。 */
+    /** 与输入框的提示共用同一条呼叫规则。 */
     fun send() {
-        val text = _state.value.input.trim()
+        val draft = _state.value
+        val text = draft.input.trim()
         if (text.isEmpty() || socket == null) return
-        val ask = _state.value.aiMode || asksAi(text)
+        val ask = draft.asksAi
         if (ask && state.value.smartAsk && !state.value.aiConfigured) {
             if (!lookup(text)) return
         } else if (ask && !askAi(text)) return
-        _state.update { it.copy(input = "", aiMode = false) }
+        _state.update { it.withInput("") }
         socket?.typing(false)
         if (!ask) enqueue(MsgKind.TEXT, text = text)
     }
-
-    private fun asksAi(text: String): Boolean =
-        Regex("@(小橘|ai)(\\s|$)").containsMatchIn(text)
 
     fun sendSticker(stickerId: String) = enqueue(MsgKind.STICKER, stickerId = stickerId)
 
@@ -295,7 +303,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             return false
         }
         val mode = if (state.value.smartAsk && sourceId == null && memory == null) "auto" else null
-        return nestCommand(Wire.ask("q-" + UUID.randomUUID(), text.trim(), sourceId, memory, mode))
+        return nestCommand(Wire.ask("q-" + UUID.randomUUID(), text.trim(), sourceId, memory, mode, state.value.recentChat))
     }
 
     fun lookup(text: String): Boolean {
@@ -326,7 +334,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAiEnabled(on: Boolean) {
         store.aiEnabled = on
-        _state.update { it.copy(aiEnabled = on, aiMode = on && it.aiMode) }
+        _state.update { it.copy(aiEnabled = on, aiMode = if (on) it.aiMode else null) }
         socket?.send("settings-" + UUID.randomUUID(), buildJsonObject {
             put("t", "settings"); put("settings", buildJsonObject { put("aiEnabled", on) })
         })

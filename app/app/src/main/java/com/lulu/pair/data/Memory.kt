@@ -20,11 +20,13 @@ data class MemoryBook(
     val cards: List<MemoryCard>,
     val smart: Boolean = false,
     val permissions: List<MemoryPermission> = emptyList(),
+    val conversation: Boolean = false,
+    val companion: Boolean = false,
 ) {
     fun joint(mode: String) = smart && Seat.entries.all { seat -> permissions.any { it.seat == seat.wire && it.mode == mode } }
     fun consent(mode: String, value: Boolean, since: Long? = null) = buildJsonObject {
         put("t", "memory.change"); put("op", "consent"); put("mode", mode); put("value", value)
-        if (mode == "context") put("scope", scope)
+        if (mode == "context" || mode == "recent" || mode == "companion") put("scope", scope)
         if (mode == "history" && value) since?.let { put("since", it) }
     }
 }

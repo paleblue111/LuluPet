@@ -198,7 +198,8 @@ private fun MessageRow(
 ) {
     when {
         m.from == "ai" -> {
-            AiRow(m.text ?: "", m.aiModel ?: "", m.aiBy?.let { seatLabel(it) } ?: "", false)
+            AiRow(m.text ?: "", m.aiModel ?: "", m.aiBy?.let { seatLabel(it) } ?: "", false,
+                stickerId = m.stickerId.takeIf { m.kind == MsgKind.STICKER })
             if (m.memoryCount > 0) Text("自动引用了 ${m.memoryCount} 条授权记忆", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             m.sourceId?.let { TextButton(onClick = { onSource(it) }) { Text("查看引用原话") } }
@@ -354,7 +355,7 @@ private fun RemindRow(m: Message, state: ChatUiState, onAnswer: (Message, String
 }
 
 @Composable
-private fun AiRow(text: String, model: String, by: String, streaming: Boolean) {
+private fun AiRow(text: String, model: String, by: String, streaming: Boolean, stickerId: String? = null) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surface)
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -364,7 +365,8 @@ private fun AiRow(text: String, model: String, by: String, streaming: Boolean) {
                 .joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(if (streaming) text + "▍" else text, style = MaterialTheme.typography.bodyLarge)
+        if (stickerId != null) StickerBubble(stickerId)
+        else Text(if (streaming) text + "▍" else text, style = MaterialTheme.typography.bodyLarge)
     }
 }
 

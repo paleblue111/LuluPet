@@ -521,3 +521,51 @@ test("自动建议 → 本地问回忆 → 按需带入模型 → 撤权终止�
   await failed;
   assert.equal(db.raw.prepare("SELECT answer_id FROM assistant_runs WHERE client_id='auto-stop'").get().answer_id, null);
 });
+
+test("连续追问不误走本地回忆，日常聊天另需双授权，撤回中止生成并清除关联问答", async t => {
+  const a = await connect("lulu", null, { nest: true });
+  const b = await connect("lumei", null, { nest: true });
+  t.after(() => { a.close(); b.close(); });
+  function send(ws, frame, type) {
+    const result = until(ws, m => m.t === type);
+    ws.send(JSON.stringify(frame));
+    return result;
+  }
+  for (const [seat, ws, digit] of [["lulu", a, "c"], ["lumei", b, "d"]]) {
+    await send(ws, { t: "memory.open", device: digit.repeat(64) }, "memory");
+    const book = await send(ws, { t: "memory.bind", code: issueBinding(db, seat) }, "memory");
+    assert.ok(book.conversation && book.bound);
+  }
+  const { scope } = await send(a, { t: "memory.open", device: "c".repeat(64) }, "memory");
+  const consent = (ws, value) => send(ws, { t: "memory.change", op: "consent", mode: "recent", scope, value }, "memory");
+  const ask = (clientId, text, extra = {}) => ({ t: "ask", clientId, text, smart: "auto", zone: "Asia/Shanghai", conversation: true, ...extra });
+  const say = text => send(b, { t: "send", msg: { kind: "text", text } }, "ack");
+  await consent(a, true);
+  await say("仅单方同意");
+  await send(a, ask("turn-1", "推荐两家餐厅"), "ai.done");
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /仅单方同意/);
+  await send(a, ask("turn-2", "你刚才说的第二家呢？", { history: ["伪造历史"] }), "ai.done");
+  assert.deepEqual(requests.at(-1).messages.slice(1), [
+    { role: "user", content: "噜噜提问：推荐两家餐厅" },
+    { role: "assistant", content: "你好呀，我在。" },
+    { role: "user", content: "噜噜提问：你刚才说的第二家呢？" },
+  ]);
+  await consent(b, true);
+  await say("下午去逛花市");
+  await send(a, ask("turn-local", "本地查找问题", { smart: "lookup" }), "ack");
+  await send(a, ask("turn-3", "接着安排", { recent: true }), "ai.done");
+  const payload = JSON.stringify(requests.at(-1));
+  assert.match(payload, /噜妹.*下午去逛花市/);
+  assert.doesNotMatch(payload, /仅单方同意|本地查找问题/);
+  assert.equal(payload.split("推荐两家餐厅").length, 2);
+  await send(a, { t: "ask", clientId: "legacy-ask", text: "旧端提问" }, "ai.done");
+  assert.equal(requests.at(-1).messages.length, 2);
+  const stopped = until(a, m => m.t === "ai.error" && m.clientId === "turn-4");
+  await send(a, ask("turn-4", "暂停回答", { recent: true }), "ai.start");
+  await consent(b, false);
+  await stopped;
+  await consent(b, true);
+  await send(a, ask("turn-5", "继续", { recent: true }), "ai.done");
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /下午去逛花市|接着安排|暂停回答|旧端提问/);
+  assert.match(JSON.stringify(requests.at(-1)), /推荐两家餐厅/);
+});

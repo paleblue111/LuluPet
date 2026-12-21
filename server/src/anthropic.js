@@ -42,15 +42,16 @@ function tokens(usage = {}) {
 }
 
 export async function streamAnthropic({ ai, messages, onDelta, onUsage, signal, fetchImpl }) {
-  const [system, question] = messages;
-  if (messages.length !== 2 || system?.role !== "system" || question?.role !== "user") {
-    throw new Error("只接受本次问题和已确认的引用");
+  const [system, ...dialogue] = messages;
+  if (system?.role !== "system" || dialogue.length % 2 !== 1 ||
+      dialogue.some((m, i) => m.role !== (i % 2 ? "assistant" : "user"))) {
+    throw new Error("问答顺序不正确");
   }
   const stream = client(ai, fetchImpl).messages.stream({
     model: ai.model,
     max_tokens: 800,
     system: system.content,
-    messages: [question],
+    messages: dialogue,
     ...(ai.model === "claude-opus-5-5" ? { output_config: { effort: "low" } } : {}),
   }, { signal: signal ?? AbortSignal.timeout(ai.timeoutMs) });
 
