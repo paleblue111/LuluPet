@@ -20,7 +20,7 @@ ${line}
   WebSocket ws://…/ws
   配对码    ${prettyCode(config.pairCode)}
   数据库    ${config.dbPath}
-  AI        ${config.ai.apiKey ? `${config.ai.model || "（没配模型）"} · ${config.ai.api}` : "未配置（只聊天，没有小橘）"}
+  AI        ${config.ai.apiKey ? `${config.ai.model || "（没配模型）"} · ${config.ai.api}` : "未配置（小窝、搜索和提醒仍可用）"}
 
   把上面这行配对码给另一个人（或让对方扫/复制）。
   公网使用时请放在 HTTPS 反向代理后面（Caddy / Nginx）。
@@ -28,7 +28,7 @@ ${line}
 `);
 
 if (!config.ai.apiKey) {
-  console.log("  想用小橘：设置 LULU_AI_KEY / LULU_AI_MODEL（可选 LULU_AI_BASE_URL / LULU_AI_API）\n");
+  console.log("  想用小橘问答：设置 LULU_AI_KEY / LULU_AI_MODEL（可选 LULU_AI_BASE_URL / LULU_AI_API）\n");
 }
 
 const shutdown = async (sig) => {

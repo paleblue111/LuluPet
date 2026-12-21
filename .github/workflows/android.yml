@@ -4,10 +4,18 @@ on:
   push:
     paths:
       - "app/**"
+      - "assets/stickers.json"
+      - "assets/gifs/*.gif"
+      - "web/assets/manifest.json"
+      - "tools/app_assets/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "app/**"
+      - "assets/stickers.json"
+      - "assets/gifs/*.gif"
+      - "web/assets/manifest.json"
+      - "tools/app_assets/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 

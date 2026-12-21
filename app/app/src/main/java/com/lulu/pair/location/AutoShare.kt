@@ -25,12 +25,12 @@ internal object AutoShare {
     }
 
     @Synchronized
-    fun start(context: Context) {
+    fun start(context: Context, weather: Boolean) {
         if (!permitted(context)) return
         val request = PeriodicWorkRequestBuilder<LocationWorker>(1, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        prefs(context).edit().clear().putString("id", request.id.toString()).apply()
+        prefs(context).edit().clear().putString("id", request.id.toString()).putBoolean("weather", weather).apply()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.REPLACE, request)
     }
 

@@ -11,9 +11,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ShareLocation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +42,7 @@ internal fun AutoShareControl(partner: String) {
     var enabled by remember { mutableStateOf(prefs.contains("id")) }
     var status by remember { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var weather by rememberSaveable { mutableStateOf(false) }
     var requested by rememberSaveable { mutableStateOf(false) }
     var allowed by remember { mutableStateOf(AutoShare.permitted(context)) }
     fun refresh() {
@@ -66,39 +69,44 @@ internal fun AutoShareControl(partner: String) {
     fun openSettings() {
         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
     }
-    Column(Modifier.padding(horizontal = 8.dp)) {
-        if (enabled) {
-            Text("自动共享给$partner · $status", style = MaterialTheme.typography.bodySmall)
-            if (!allowed) TextButton(onClick = { openSettings() }) { Text("检查位置权限") }
-            TextButton(onClick = { AutoShare.stop(context); refresh() }) { Text("停止自动共享位置") }
-        } else {
-            TextButton(onClick = { confirm = true }) { Text("每小时自动共享位置（省电）") }
+    if (enabled) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            DialogItem(Icons.Rounded.ShareLocation, "正在自动共享给$partner",
+                if (prefs.getBoolean("weather", false)) "$status · 同时分享天气" else status)
+            if (!allowed) TextButton(onClick = { openSettings() }) { Text("检查位置权限", color = dialogAccent) }
+            TextButton(onClick = { AutoShare.stop(context); refresh() }) {
+                Text("停止自动共享位置", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    } else {
+        DialogItem(Icons.Rounded.ShareLocation, "自动共享位置", "约每小时更新，低电量时减少定位") {
+            weather = false
+            confirm = true
         }
     }
     if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("自动共享位置给$partner？") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("开启后会尝试立即发送，之后即使锁屏或关闭应用，也会约每小时发送一次网络定位。坐标会保存在服务器聊天记录中，直到你停止共享前都会继续发送。")
-                    Text("夜间 0–7 点、持续静止或电量低于 20% 时约两小时一次，低于 10% 暂停；充电恢复正常。休眠可能延迟，定位失败会跳过。")
-                    if (!allowed) Text(if (Build.VERSION.SDK_INT >= 29)
-                        "先允许大致位置，再到系统设置 → 权限 → 位置，选「始终允许」。返回后还需确认开启。"
-                    else "请允许位置权限，再确认开启。")
+        val needsFirstRequest = !requested && ContextCompat.checkSelfPermission(context, coarse) != PackageManager.PERMISSION_GRANTED
+        LuluDialog(
+            title = "自动共享给$partner？",
+            icon = Icons.Rounded.ShareLocation,
+            onDismiss = { confirm = false },
+            confirmLabel = if (allowed) "确认开启" else if (needsFirstRequest) "允许位置" else "去设置",
+            onConfirm = {
+                when {
+                    allowed -> { AutoShare.start(context, weather); refresh(); confirm = false }
+                    needsFirstRequest -> { requested = true; permission.launch(coarse) }
+                    else -> openSettings()
                 }
             },
-            confirmButton = {
-                val needsFirstRequest = !requested && ContextCompat.checkSelfPermission(context, coarse) != PackageManager.PERMISSION_GRANTED
-                TextButton(onClick = {
-                    when {
-                        allowed -> { AutoShare.start(context); refresh(); confirm = false }
-                        needsFirstRequest -> { requested = true; permission.launch(coarse) }
-                        else -> openSettings()
-                    }
-                }) { Text(if (allowed) "确认开启" else if (needsFirstRequest) "允许位置" else "去设置") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
-        )
+        ) {
+            DialogItem(Icons.Rounded.Schedule, "约每小时发送一次",
+                "开启后立即尝试发送。锁屏或关闭应用后仍会自动分享，直到你手动停止。坐标保存在服务器聊天记录中。")
+            DialogItem(Icons.Rounded.BatterySaver, "自动省电",
+                "未充电时，夜间 0–7 点、持续静止或电量低于 20% 时约两小时一次，低于 10% 暂停。休眠可能延迟，定位失败会跳过。")
+            if (!allowed) DialogItem(Icons.Rounded.Lock, "需要位置权限", if (Build.VERSION.SDK_INT >= 29)
+                "先允许大致位置，再到系统设置 → 权限 → 位置，选「始终允许」。返回后还需确认开启。"
+            else "请允许位置权限，再确认开启。")
+            WeatherConsent(weather) { weather = it }
+        }
     }
 }

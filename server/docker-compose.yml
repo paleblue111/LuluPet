@@ -15,10 +15,11 @@ services:
       # 不填就自动生成并存到 ./data/pair-code.txt
       LULU_PAIR_CODE: ${LULU_PAIR_CODE:-}
       # 小橘（可选）；换了服务商只改这几个
-      LULU_AI_BASE_URL: ${LULU_AI_BASE_URL:-https://api.deepseek.com/v1}
+      LULU_AI_BASE_URL: ${LULU_AI_BASE_URL:-}
       LULU_AI_KEY: ${LULU_AI_KEY:-}
-      LULU_AI_MODEL: ${LULU_AI_MODEL:-deepseek-chat}
+      LULU_AI_MODEL: ${LULU_AI_MODEL:-auto}
       LULU_AI_API: ${LULU_AI_API:-chat}
+      LULU_AI_TIMEOUT_MS: ${LULU_AI_TIMEOUT_MS:-120000}
       LULU_AI_MODELS_URL: ${LULU_AI_MODELS_URL:-}
 
   # 可选：自动 HTTPS（把 lulu.example.com 换成你们的域名，然后把上面的端口改成只对内网）

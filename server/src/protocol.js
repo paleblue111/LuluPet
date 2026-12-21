@@ -1,17 +1,22 @@
 // 线上协议：WebSocket 消息的校验和路由。
 //
 // 客户端 → 服务器
-//   { t: "hello",  seat: "lulu"|"lumei", code: "…", since?: {ts, id} }   // 连接后第一句，兼做断线补收
+//   { t: "hello",  seat: "lulu"|"lumei", weather?: true, nest?: true, offsetMinutes?: number, since?: {ts, id} }   // 连接后第一句，兼做断线补收
 //   { t: "send",   clientId?, msg: {kind, text?, stickerId?, remind?, replyTo?, ackOf?, answer?} }
 //   { t: "read",   ts }
 //   { t: "typing" }
-//   { t: "ask",    text, clientId? }      // 问小橘，服务器流式回
+//   { t: "ask", text, clientId, sourceId? | memoryId? + memoryRevision? | smart? + zone? }
+//   smart: "lookup" 只在本地查找；"auto" 可按双方授权选择已确认记忆。手动引用优先，不混用。
+//   { t: "memory.change", op: "consent", mode: "extract" | "history" | "context", value, since?, scope? }
+//   { t: "nest.change", op, id, revision?, kind?, title?, sourceId?, remindAt?, value? }
+//   { t: "nest.find", query } | { t: "nest.around", id }
 //   { t: "ping" }
 //
 // 服务器 → 客户端
 //   { t: "ready",  seat, partnerOnline, me, partner, since }
 //   { t: "msg",    msg }
-//   { t: "presence", partnerOnline, typing, dnd }
+//   { t: "presence", online: { [seat]: { online, typing, offsetMinutes? } } }
+//   { t: "weather", status: "ok"|"missing"|"expired"|"unavailable", report?, expiresAt? }
 //   { t: "ack",    clientId, msg }
 //   { t: "ai.start", clientId, model, by }
 //   { t: "ai.delta", clientId, text }
@@ -42,7 +47,9 @@ export function acceptOutgoing(seat, input, now = Date.now()) {
     if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180 ||
         !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100000 ||
         !Number.isSafeInteger(measuredAt) || measuredAt <= 0) return null;
-    return { from: seat, kind, ts: now, v: 1, extra: { lat, lon, accuracy, measuredAt } };
+    const extra = { lat, lon, accuracy, measuredAt };
+    if (input.weather === true) extra.weather = true;
+    return { from: seat, kind, ts: now, v: 1, extra };
   }
   if (!["text", "sticker", "heart", "remind"].includes(kind)) return null;
 

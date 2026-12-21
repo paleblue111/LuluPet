@@ -9,11 +9,42 @@ import { SEATS, SEAT_NAMES, otherSeat, acceptOutgoing, acceptAck, wire, cleanCur
 import { fetchModels, streamChat, buildMessages, systemPrompt } from "./ai.js";
 import { MAX_TEXT } from "../../functions/vendor/wire.js";
 
-const HEARTBEAT_MS = 30_000;
+import { anthropicError } from "./anthropic.js";
+import { analyze, sensitive } from "./recall.js";
+import { createMemory, deviceHash } from "./memory.js";
+import { createAssistant } from "./assistant.js";
+import { createWeather } from "./weather.js";
 
-export function createApp({ config, db, log = console.log }) {
+const HEARTBEAT_MS = 30_000;
+const offset = (v) => Number.isInteger(v) && Math.abs(v) <= 14 * 60 ? v : undefined;
+
+export function createApp({ config, db, log = console.log, weather = createWeather() }) {
   /** seat → { ws, typing }，一条连接一个人。 */
   const online = new Map();
+  const nest = createAssistant(db);
+  const memory = createMemory(db, nest.message, config.ai);
+  let activeRun = null;
+
+  function syncMemory() {
+    for (const [seat, conn] of online) {
+      if (conn.memory && conn.ws.readyState === conn.ws.OPEN) {
+        conn.ws.send(JSON.stringify(memory.snapshot(seat, conn.device)));
+      }
+    }
+    if (activeRun?.recall && !activeRun.recall()) activeRun.controller.abort();
+  }
+
+  function syncNest() {
+    let snapshot;
+    for (const { ws, wantsNest } of online.values()) {
+      if (wantsNest && ws.readyState === ws.OPEN) ws.send(snapshot ??= JSON.stringify(nest.snapshot()));
+    }
+  }
+  const reminders = setInterval(() => {
+    if (online.size && nest.tick()) syncNest();
+    if (memory.tick()) syncMemory();
+  }, 5000);
+  reminders.unref();
 
   const http = createServer((req, res) => {
     const origin = config.corsOrigin;
@@ -51,6 +82,7 @@ export function createApp({ config, db, log = console.log }) {
         if (!msg) return send(400, { ok: false });
         const stored = db.insert(wire(msg));
         broadcast({ t: "msg", msg: stored });
+        updateWeather(otherSeat(body.seat));
         send(200, { ok: true });
       });
     }
@@ -60,7 +92,7 @@ export function createApp({ config, db, log = console.log }) {
       if (!config.ai.apiKey) return send(503, { ok: false, error: "服务器还没配 AI" });
       return fetchModels(config.ai)
         .then((models) => send(200, { ok: true, models }))
-        .catch((e) => send(502, { ok: false, error: e.message }));
+        .catch(() => send(502, { ok: false, error: "读取模型列表失败，请检查服务器配置" }));
     }
 
     send(404, { ok: false, error: "not found" });
@@ -79,19 +111,33 @@ export function createApp({ config, db, log = console.log }) {
 
     let seat = null;
     const connId = randomUUID();
-    const alive = { v: true };
     ws.isAlive = true;
     ws.on("pong", () => { ws.isAlive = true; });
 
     const reply = (obj) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); };
     const fail = (code, message) => reply({ t: "error", code, message });
 
-    ws.on("message", async (raw) => {
+    ws.on("message", raw => handle(raw).catch(() => {
+      log("[ws] 处理请求失败");
+      fail("internal", "处理失败，请重连后查看");
+    }));
+    async function handle(raw) {
       let m;
       try { m = JSON.parse(raw.toString()); } catch { return fail("bad-json", "看不懂这条消息"); }
       if (!m || typeof m.t !== "string") return fail("bad-json", "缺少 t");
 
-      if (m.t === "ping") { ws.isAlive = true; return reply({ t: "pong" }); }
+      if (m.t === "ping") {
+        ws.isAlive = true;
+        const me = online.get(seat);
+        if (me?.ws === ws) {
+          if (m.offsetMinutes !== undefined && me.offsetMinutes !== offset(m.offsetMinutes)) {
+            me.offsetMinutes = offset(m.offsetMinutes);
+            broadcastPresence();
+          }
+          if (me.weatherDue <= Date.now()) updateWeather(seat);
+        }
+        return reply({ t: "pong" });
+      }
 
       if (m.t === "hello") {
         if (!SEATS.includes(m.seat)) return fail("bad-seat", "seat 必须是 lulu 或 lumei");
@@ -102,12 +148,15 @@ export function createApp({ config, db, log = console.log }) {
           prev.ws.send(JSON.stringify({ t: "error", code: "replaced", message: "在别处打开了" }));
           prev.ws.close(4001, "replaced");
         }
-        online.set(seat, { ws, typing: false, connId });
+        online.set(seat, { ws, typing: false, connId, offsetMinutes: offset(m.offsetMinutes),
+          wantsNest: m.nest === true, wantsWeather: m.weather === true, weatherDue: Infinity });
 
         const cursor = cleanCursor(m.since);
-        const backlog = db.since(cursor.ts, cursor.id);
+        // 冷启动使用最近一页；长时间掉线也要包含最新消息，旧原话可按 ID 回查。
+        let backlog = m.nest === true && !cursor.ts ? db.page({ limit: 100 }) : db.since(cursor.ts, cursor.id);
+        if (m.nest === true && backlog.length === 200) backlog = db.page({ limit: 200 });
         reply({
-          t: "ready",
+          t: "ready", nest: true, memory: true, aiConfigured: !!(config.ai.apiKey && config.ai.model),
           seat,
           me: { name: SEAT_NAMES[seat] },
           partner: { name: SEAT_NAMES[otherSeat(seat)], online: online.has(otherSeat(seat)) },
@@ -115,12 +164,17 @@ export function createApp({ config, db, log = console.log }) {
           settings: publicSettings(db.settings()),
         });
         for (const msg of backlog) reply({ t: "msg", msg });
+        if (m.nest === true) {
+          if (nest.tick()) syncNest();
+          else reply(nest.snapshot());
+        }
         broadcastPresence();
+        updateWeather(seat);
         log(`[ws] ${seat} 上线（补收 ${backlog.length} 条）`);
         return;
       }
 
-      if (!seat) return fail("no-hello", "先发 hello");
+      if (!seat || online.get(seat)?.ws !== ws) return fail("no-hello", "先发 hello");
 
       if (m.t === "send") {
         const clientId = typeof m.clientId === "string" ? m.clientId : undefined;
@@ -130,12 +184,16 @@ export function createApp({ config, db, log = console.log }) {
         if (!msg && input?.kind === "ack") msg = acceptAck(seat, input);
         if (!msg) return reply({ t: "error", code: "bad-msg", message: "这条消息不合规", clientId });
 
-        const stored = db.insert(wire(msg));
+        const payload = wire(msg);
+        const actor = online.get(seat).device;
+        if (msg.kind === "text" && !memory.bound(seat, actor)) payload.unverified = true;
+        const stored = db.insert(payload);
         reply({ t: "ack", clientId, msg: stored });
         for (const [s, conn] of online) {
           if (s !== seat) conn.ws.send(JSON.stringify({ t: "msg", msg: stored }));
         }
-        // 自己其他端（同一座位换了设备）也要看到
+        if (stored.kind === "location") updateWeather(otherSeat(seat));
+        if (stored.kind === "text" && !stored.unverified && memory.extract(seat, actor, stored)) syncMemory();
         return;
       }
 
@@ -153,32 +211,141 @@ export function createApp({ config, db, log = console.log }) {
       }
 
       if (m.t === "settings") {
-        // 只有 AI 相关的可写，其它键由服务器决定
-        const s = m.settings ?? {};
-        const cur = db.getSetting("aiPrefs", {}) ?? {};
-        if (typeof s.aiEnabled === "boolean") cur.aiEnabled = s.aiEnabled;
-        if (typeof s.aiModel === "string" && s.aiModel.length <= 128) cur.aiModel = s.aiModel;
-        if (s.aiApi === "chat" || s.aiApi === "responses") cur.aiApi = s.aiApi;
-        db.setSetting("aiPrefs", cur);
-        broadcast({ t: "settings", settings: publicSettings(db.settings()) });
+        const { aiEnabled } = m.settings ?? {};
+        if (typeof aiEnabled === "boolean") {
+          db.setSetting("aiPrefs", { aiEnabled });
+          if (!aiEnabled) activeRun?.controller.abort();
+          broadcast({ t: "settings", settings: publicSettings(db.settings()) });
+        }
         return;
       }
 
+      const conn = online.get(seat);
+      const supportsNest = conn.wantsNest;
+      if (supportsNest && m.t === "memory.open") {
+        conn.device = deviceHash(m.device);
+        conn.memory = true;
+        if (memory.tick()) syncMemory();
+        else reply(memory.snapshot(seat, conn.device));
+        return;
+      }
+      if (conn.memory && m.t === "memory.bind") {
+        if (!memory.bind(seat, conn.device, m.code)) return fail("memory", "设备码错误、已使用或已过期，请检查角色");
+        syncMemory();
+        return;
+      }
+      if (conn.memory && m.t === "memory.change") {
+        if (memory.tick()) syncMemory();
+        const error = memory.change(seat, conn.device, m);
+        if (error) {
+          reply(memory.snapshot(seat, conn.device));
+          return fail("memory", error);
+        }
+        syncMemory();
+        return;
+      }
+      if (conn.memory && m.t === "memory.history") {
+        const history = memory.history(m.id, m.revision);
+        if (!history) return fail("memory", "这条记忆已变更");
+        return reply({ t: "memory.history", id: m.id, revision: m.revision, history });
+      }
+      if (supportsNest && m.t === "nest.change") {
+        const error = nest.change(seat, m);
+        if (error) {
+          reply(nest.snapshot());
+          return fail("nest", error);
+        }
+        syncNest();
+        return;
+      }
+      if (supportsNest && m.t === "nest.find") {
+        const query = typeof m.query === "string" ? m.query.trim() : "";
+        if (!query || query.length > 80) return fail("bad-query", "请输入 1–80 个字");
+        return reply({ t: "nest.results", query, rows: nest.find(query) });
+      }
+      if (supportsNest && m.t === "nest.around") {
+        const rows = nest.around(m.id);
+        if (!rows) return fail("bad-source", "找不到原话");
+        return reply({ t: "nest.results", anchor: m.id, rows });
+      }
       if (m.t === "ask") {
-        if (db.getSetting("aiPrefs", {})?.aiEnabled === false) return fail("ai-off", "小橘被关掉了");
-        const text = typeof m.text === "string" ? m.text.trim().slice(0, MAX_TEXT) : "";
-        if (!text) return fail("bad-ask", "问题是空的");
-        const clientId = typeof m.clientId === "string" ? m.clientId : randomUUID();
-        const askMsg = db.insert(wire({ from: seat, kind: "text", ts: Date.now(), v: 1, text }));
-        reply({ t: "ack", clientId: `ask-${clientId}`, msg: askMsg });
-        broadcast({ t: "msg", msg: askMsg }, seat);
-
-        await runAI({ seat, question: text, clientId, reply, log, db, config });
+        if (m.smart !== "lookup" && db.getSetting("aiPrefs", {})?.aiEnabled === false) return fail("ai-off", "小橘被关掉了");
+        const text = typeof m.text === "string" ? m.text.trim() : "";
+        if (!text || text.length > MAX_TEXT) return fail("bad-ask", "请检查问题长度");
+        const clientId = supportsNest ? m.clientId : m.clientId ?? randomUUID();
+        if (typeof clientId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(clientId)) return fail("bad-id", "请求编号无效");
+        const source = m.sourceId == null ? null : nest.message(m.sourceId);
+        if (m.sourceId != null && (!supportsNest || source?.kind !== "text" || !SEATS.includes(source.from))) {
+          return fail("bad-source", "只能引用一条已发送的聊天文字");
+        }
+        const usingMemory = m.memoryId != null || m.memoryRevision != null;
+        if (usingMemory && (source || !conn.memory || typeof m.memoryId !== "string" || !Number.isSafeInteger(m.memoryRevision))) {
+          return fail("bad-memory", "请只选择一条已确认的记忆");
+        }
+        if (m.smart != null && (!["auto", "lookup"].includes(m.smart) || !conn.memory || !memory.bound(seat, conn.device) || source || usingMemory)) {
+          return fail("bad-memory", "需要绑定设备后才能智能回忆，不可混用手动引用");
+        }
+        const ack = msg => reply({ t: "ack", clientId: `ask-${clientId}`, msg });
+        const prior = nest.run(seat, clientId);
+        if (prior) {
+          const original = nest.message(String(prior.question_id));
+          if (original.text !== text || original.smart !== (m.smart ?? undefined) || prior.source_id !== (source ? +source.id : null) ||
+              original.memoryId !== (m.memoryId ?? undefined) || original.memoryRevision !== (m.memoryRevision ?? undefined)) {
+            return fail("duplicate", "请求编号已使用");
+          }
+          ack(original);
+          if (prior.answer_id) return reply({ t: "ai.done", clientId, msg: nest.message(String(prior.answer_id)) });
+          if (prior.status === "running") return;
+          return reply({ t: "ai.error", clientId, error: "上次回答未完成，未重复调用" });
+        }
+        const ai = config.ai;
+        const question = wire({ from: seat, kind: "text", ts: Date.now(), v: 1, text });
+        let selection;
+        if (m.smart) {
+          if (sensitive(text)) return fail("sensitive", "问题可能含敏感信息，请先移除");
+          if (typeof m.zone !== "string" || !m.zone || m.zone.length > 80) return fail("zone", "请检查设备时区");
+          if (memory.tick()) syncMemory();
+          question.smart = m.smart;
+          let q;
+          try { q = analyze(text, seat, m.zone, question.ts); }
+          catch { return fail("zone", "无法识别设备时区"); }
+          if (m.smart === "lookup" || q.local) {
+            const result = memory.lookup(seat, conn.device, q);
+            if (!result) return fail("bad-memory", "设备授权已失效");
+            const answer = wire({ from: "ai", kind: "text", ts: Date.now(), v: 1, text: result.text, character: "ai" });
+            answer.ai = { model: "本地回忆 · 未调用模型", by: seat, sources: result.sources };
+            const { asked, stored } = nest.local(seat, clientId, question, answer);
+            ack(asked);
+            broadcast({ t: "msg", msg: asked }, seat);
+            broadcast({ t: "msg", msg: stored });
+            syncNest();
+            return;
+          }
+          selection = memory.suggestions(seat, conn.device, q);
+        }
+        if (!ai.apiKey || !ai.model) return fail("ai-unavailable", "服务器未配置模型，仍可使用共同清单");
+        if (activeRun) return fail("ai-busy", "小橘正在回答，请稍后再问");
+        if (sensitive(text) || (source && sensitive(source.text))) return fail("sensitive", "问题或原话可能含敏感信息，请先移除");
+        const recall = usingMemory ? () => memory.recall(seat, conn.device, m.memoryId, m.memoryRevision) : selection?.resolve;
+        if (recall && !recall()) return fail("bad-memory", "记忆已变更、过期或未获双方授权");
+        if (source) Object.assign(question, { sourceId: source.id, replyTo: source.text });
+        if (usingMemory) Object.assign(question, { memoryId: m.memoryId, memoryRevision: m.memoryRevision });
+        if (selection) question.memoryRefs = selection.chosen;
+        const stored = nest.begin(seat, clientId, question, source, ai.model);
+        ack(stored);
+        broadcast({ t: "msg", msg: stored }, seat);
+        const controller = new AbortController();
+        activeRun = { controller, recall, promise: runAI(seat, clientId, text, source, reply, ws, controller.signal, recall, selection?.chosen) };
+        try {
+          await activeRun.promise;
+        } finally {
+          activeRun = null;
+          syncNest();
+        }
         return;
       }
-
       fail("unknown-t", `不认识的 t: ${m.t}`);
-    });
+    }
 
     ws.on("close", () => {
       if (seat && online.get(seat)?.connId === connId) {
@@ -203,37 +370,67 @@ export function createApp({ config, db, log = console.log }) {
     for (const [s, conn] of online) if (s !== exceptSeat && conn.ws.readyState === conn.ws.OPEN) conn.ws.send(json);
   }
 
+  // 复用现有心跳检查缓存期限；位置变化和重连时立即更新，不为离线用户轮询。
+  async function updateWeather(viewer) {
+    const conn = online.get(viewer);
+    if (!conn?.wantsWeather) return;
+    const pending = weather(db.latestLocation(otherSeat(viewer)));
+    conn.pendingWeather = pending;
+    conn.weatherDue = Infinity;
+    const { refreshAt, ...result } = await pending;
+    // 快照已更新或座位已换设备时，丢弃迟到的结果。
+    if (online.get(viewer) !== conn || conn.pendingWeather !== pending || conn.ws.readyState !== conn.ws.OPEN) return;
+    conn.weatherDue = refreshAt ?? Infinity;
+    conn.ws.send(JSON.stringify({ t: "weather", ...result }));
+  }
+
   function broadcastPresence() {
     broadcast({
       t: "presence",
-      online: Object.fromEntries([...online].map(([s, c]) => [s, { online: true, typing: c.typing }])),
+      online: Object.fromEntries([...online].map(([s, c]) => [s, {
+        online: true, typing: c.typing, offsetMinutes: c.offsetMinutes,
+      }])),
     });
   }
 
-  async function runAI({ seat, question, clientId, reply, log, db, config }) {
-    const prefs = db.getSetting("aiPrefs", {}) ?? {};
-    const ai = { ...config.ai, model: prefs.aiModel || config.ai.model, api: prefs.aiApi || config.ai.api };
+  async function runAI(seat, clientId, question, source, reply, ws, signal, recall, refs) {
+    const ai = config.ai;
     const meName = SEAT_NAMES[seat];
-    const partnerSeat = otherSeat(seat);
-    const partnerName = SEAT_NAMES[partnerSeat] ?? "TA";
-
+    const partnerName = SEAT_NAMES[otherSeat(seat)];
     reply({ t: "ai.start", clientId, model: ai.model, by: seat });
-    let acc = "";
+    let tokens, answer;
+    let failure = "回答未完成，请稍后再试";
     try {
-      const history = db.page({ limit: 20 }).filter((m) => m.kind === "text");
-      await streamChat({
-        ai,
-        messages: buildMessages({ history, question, systemPrompt: systemPrompt({ meName, partnerName }), askerName: meName }),
-        onDelta: (d) => { acc += d; reply({ t: "ai.delta", clientId, text: d }); },
+      const text = await streamChat({
+        ai, signal: AbortSignal.any([signal, AbortSignal.timeout(ai.timeoutMs)]),
+        messages: buildMessages({ source, memory: recall?.(), question, systemPrompt: systemPrompt({ meName, partnerName }), askerName: meName }),
+        onDelta: text => {
+          if (!signal.aborted && (!recall || recall())) reply({ t: "ai.delta", clientId, text });
+        },
+        onUsage: usage => { tokens = usage; },
       });
-      const stored = db.insert(wire({ from: "ai", kind: "text", ts: Date.now(), v: 1, text: acc, character: "ai" }));
-      // 存的时候带 ai 元信息（谁问的、哪个模型），给客户端气泡上的小标签用
-      reply({ t: "ai.done", clientId, msg: { ...stored, ai: { model: ai.model, by: seat } } });
-      broadcast({ t: "msg", msg: { ...stored, ai: { model: ai.model, by: seat } } }, seat);
-    } catch (e) {
-      log(`[ai] ${seat} 失败：${e.message}`);
-      reply({ t: "ai.error", clientId, error: e.message });
+      signal.throwIfAborted();
+      if (recall && !recall()) throw new Error("记忆已变更");
+      answer = wire({ from: "ai", kind: "text", ts: Date.now(), v: 1, text, character: "ai" });
+      answer.ai = { model: ai.model, by: seat };
+      if (source) answer.sourceId = source.id;
+      if (refs) {
+        answer.ai.memoryCount = refs.length;
+        answer.ai.sources = refs.map(ref => ref.sourceId).filter(Boolean);
+      }
+    } catch (error) {
+      if (signal.aborted) failure = "已停止回答";
+      else if (ai.api === "anthropic") failure = anthropicError(error);
+      log(`[ai] ${seat} ${failure}`);
     }
+    const stored = nest.finish(seat, clientId, answer, tokens);
+    if (!stored) {
+      const current = online.get(seat)?.ws;
+      if (current?.readyState === 1) current.send(JSON.stringify({ t: "ai.error", clientId, error: failure }));
+      return;
+    }
+    reply({ t: "ai.done", clientId, msg: stored });
+    broadcast({ t: "msg", msg: stored }, online.get(seat)?.ws === ws ? seat : null);
   }
 
   return {
@@ -241,8 +438,11 @@ export function createApp({ config, db, log = console.log }) {
     listen: () => new Promise((resolve) => http.listen(config.port, config.host, () => resolve())),
     close: () => new Promise((resolve) => {
       clearInterval(heartbeat);
+      clearInterval(reminders);
+      activeRun?.controller.abort();
       for (const ws of wss.clients) ws.terminate();
-      wss.close(() => http.close(() => resolve()));
+      const pending = activeRun?.promise ?? Promise.resolve();
+      wss.close(() => http.close(() => pending.then(resolve, resolve)));
     }),
     online,
   };
@@ -252,8 +452,6 @@ function publicSettings(all) {
   const prefs = all.aiPrefs ?? {};
   return {
     aiEnabled: prefs.aiEnabled !== false,
-    aiModel: prefs.aiModel ?? null,
-    aiApi: prefs.aiApi ?? "chat",
   };
 }
 

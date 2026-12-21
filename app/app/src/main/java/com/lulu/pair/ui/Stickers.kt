@@ -5,7 +5,7 @@ import com.lulu.pair.data.Sticker
 /**
  * 内置表情目录，由 tools/app_assets/build_sticker_catalog.py 从
  * web/assets/manifest.json 生成（77 个，id / 名字 / 分组 / 拼音和原项目一致）。
- * 对应的图在 res/drawable/sticker_<id>.webp。
+ * 面板预览在 res/drawable-nodpi/sticker_<id>.webp，聊天原图在 assets/stickers/<id>.gif。
  */
 object Stickers {
     val groups = listOf(
@@ -20,6 +20,47 @@ object Stickers {
     val groupTitles: Map<String, String> = groups.toMap()
 
     val defaultFavorites = listOf("missyou", "hug", "kiss", "nuzzle", "flower", "night", "morning", "run")
+
+    // 保留非正方形原图的宽高比，气泡不必等首帧解码后再重新布局。
+    val aspectRatios = mapOf(
+        "hug" to 510f / 400f,
+        "kiss" to 486f / 340f,
+        "nuzzle" to 576f / 340f,
+        "flower" to 714f / 400f,
+        "night" to 712f / 400f,
+        "heart" to 315f / 400f,
+        "shy" to 440f / 400f,
+        "angry" to 520f / 400f,
+        "cry" to 496f / 400f,
+        "happy" to 377f / 400f,
+        "dance" to 554f / 340f,
+        "eat" to 656f / 400f,
+        "milktea" to 598f / 340f,
+        "holdhands" to 512f / 400f,
+        "sleeptogether" to 236f / 400f,
+        "whatsup" to 250f / 400f,
+        "goodgirl" to 295f / 400f,
+        "celebrate" to 656f / 400f,
+        "hi" to 370f / 400f,
+        "wink" to 406f / 400f,
+        "mwah" to 360f / 288f,
+        "mwah2" to 360f / 331f,
+        "sajiao2" to 272f / 313f,
+        "anwei" to 360f / 288f,
+        "haha2" to 314f / 361f,
+        "xiaosi" to 360f / 288f,
+        "heihei2" to 314f / 361f,
+        "biye" to 360f / 331f,
+        "jiayou" to 266f / 306f,
+        "heng2" to 360f / 414f,
+        "lengzhan" to 360f / 189f,
+        "xiongni" to 360f / 212f,
+        "kunkun" to 360f / 288f,
+        "ganfan" to 360f / 304f,
+        "xiexie" to 300f / 301f,
+        "huilai" to 360f / 288f,
+        "facai" to 360f / 339f,
+    )
 
     private val raw = listOf(
         T("missyou", "想你了", "love", "xiang ni le", "xnl", emptyList()),

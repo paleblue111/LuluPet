@@ -9,6 +9,7 @@ manifest 变了（加表情、改名字）就跑一次，别手改生成出来�
 """
 import json
 import pathlib
+import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -29,6 +30,15 @@ def main():
         f'        "{g["id"]}" to "{kotlin_str(g["title"])}",' for g in m["stickerGroups"]
     )
     fav_kt = ", ".join(f'"{x}"' for x in m["defaultFavorites"][:8])
+    sources = json.loads((ROOT / "assets/stickers.json").read_text())
+    ratios = []
+    for sticker in sources:
+        with (ROOT / "assets/gifs" / f"{sticker['gif']}.gif").open("rb") as gif:
+            gif.seek(6)
+            width, height = struct.unpack("<HH", gif.read(4))
+        if width != height:
+            ratios.append(f'        "{sticker["id"]}" to {width}f / {height}f,')
+
     rows = []
     for s in m["stickers"]:
         kw = s.get("keywords") or []
@@ -45,7 +55,7 @@ import com.lulu.pair.data.Sticker
 /**
  * 内置表情目录，由 tools/app_assets/build_sticker_catalog.py 从
  * web/assets/manifest.json 生成（{len(m["stickers"])} 个，id / 名字 / 分组 / 拼音和原项目一致）。
- * 对应的图在 res/drawable/sticker_<id>.webp。
+ * 面板预览在 res/drawable-nodpi/sticker_<id>.webp，聊天原图在 assets/stickers/<id>.gif。
  */
 object Stickers {{
     val groups = listOf(
@@ -54,6 +64,11 @@ object Stickers {{
     val groupTitles: Map<String, String> = groups.toMap()
 
     val defaultFavorites = listOf({fav_kt})
+
+    // 保留非正方形原图的宽高比，气泡不必等首帧解码后再重新布局。
+    val aspectRatios = mapOf(
+{chr(10).join(ratios)}
+    )
 
     private val raw = listOf(
 {chr(10).join(rows)}

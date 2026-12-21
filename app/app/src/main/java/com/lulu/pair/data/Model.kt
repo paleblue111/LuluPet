@@ -37,7 +37,10 @@ enum class MsgKind(val wire: String) {
     }
 }
 
-data class LocationPoint(val lat: Double, val lon: Double, val accuracy: Float, val measuredAt: Long)
+data class LocationPoint(
+    val lat: Double, val lon: Double, val accuracy: Float, val measuredAt: Long,
+    val weather: Boolean = false,
+)
 
 enum class RemindKind(val wire: String) {
     WATER("water"),
@@ -56,6 +59,10 @@ data class Message(
     val ackOf: String? = null,
     val answer: String? = null,    // "done" / "later"
     val replyTo: String? = null,
+    val sourceId: String? = null,
+    val memoryId: String? = null,
+    val sources: List<String> = emptyList(),
+    val memoryCount: Int = 0,
     val location: LocationPoint? = null,
     val aiModel: String? = null,
     val aiBy: String? = null,      // 谁问的小橘
@@ -100,4 +107,5 @@ sealed interface ConnState {
 data class PartnerState(
     val online: Boolean = false,
     val typing: Boolean = false,
+    val offsetMinutes: Int? = null,
 )

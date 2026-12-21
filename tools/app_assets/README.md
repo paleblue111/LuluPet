@@ -8,11 +8,11 @@
 # 目录：manifest → Stickers.kt（77 个，含拼音和分组）
 python3 tools/app_assets/build_sticker_catalog.py
 
-# 图：缩略图集 → res/drawable/sticker_<id>.webp（77 张，72px 静态帧）
+# 图：原始 GIF 首帧 → res/drawable-nodpi/sticker_<id>.webp（最长边 176px，无损静态图）
 pip install Pillow
 python3 tools/app_assets/build_sticker_drawables.py
 ```
 
-manifest 里加了表情就重跑这两个，别手改生成出来的文件。
+新增表情时保持 `assets/stickers.json` 和 `web/assets/manifest.json` 的 ID 一致，再运行这两个脚本。只替换原图时也要重新运行两个脚本：目录还记录了非正方形动图的宽高比。
 
-聊天气泡的动态 WebP 由 Gradle 构建时直接从 `web/assets/stickers/` 打包，静态缩略图仅供选择面板使用。
+聊天气泡和放大预览直接播放 `assets/gifs/` 中的源 GIF。Gradle 按 `assets/stickers.json` 的映射复制原图，`check_sticker_apk.py` 逐字节检查打包结果。

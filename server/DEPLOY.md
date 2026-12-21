@@ -139,13 +139,14 @@ lulu.example.com {
 | `HOST` | 0.0.0.0 | 监听地址 |
 | `LULU_DB` | ./data/lulu.db | SQLite 文件路径 |
 | `LULU_PAIR_CODE` | 自动生成 | 想自己定就填 24 位（A-HJ-NP-Z2-9） |
-| `LULU_AI_BASE_URL` | https://api.deepseek.com/v1 | OpenAI 兼容服务地址 |
+| `LULU_AI_BASE_URL` | 按协议 | `anthropic` 默认 https://api.anthropic.com，其余默认 https://api.deepseek.com/v1 |
 | `LULU_AI_KEY` | 空 | **只存在服务器上** |
-| `LULU_AI_MODEL` | 空 | 默认模型，例如 `deepseek-chat` |
-| `LULU_AI_API` | chat | `chat` 或 `responses` |
-| `LULU_AI_MODELS_URL` | 空 | 读模型列表的地址；不填用 `{base}/models` |
+| `LULU_AI_MODEL` | 直接运行为空，Compose 为 `auto` | 指定模型 ID；`auto` 在 Anthropic 下为 `claude-opus-5-5`，其他协议为 `deepseek-chat` |
+| `LULU_AI_API` | chat | `chat`、`responses` 或 `anthropic`（原生 Messages） |
+| `LULU_AI_MODELS_URL` | 空 | 只用于兼容协议；Anthropic 固定从同一服务的 `/v1/models` 读取 |
+| `LULU_AI_TIMEOUT_MS` | 120000 | 单次回答超时（毫秒） |
 
-小橘不配也能用，只是聊天里没有 AI。
+不配模型也能聊天、记事和设提醒。接 Claude 请看[原生 Anthropic 配置](README.md#使用原生-anthropic-messages)，更新依赖后重启服务。
 
 ---
 
@@ -192,7 +193,7 @@ proxy_set_header Connection "upgrade";
 就一个 SQLite 文件（默认 `data/lulu.db`），直接复制走就行。停服务再复制最稳。
 
 **小橘回答「服务器没配 AI」**
-`LULU_AI_KEY` 和 `LULU_AI_MODEL` 都没设。设上之后重启。
+检查 `LULU_AI_KEY`、`LULU_AI_MODEL` 和协议是否匹配，设置后重启。
 
 **要不要开防火墙**
 开。只放 80/443（Caddy），8787 只监听本机（就是上面 `127.0.0.1:8787:8787` 那个改动）。

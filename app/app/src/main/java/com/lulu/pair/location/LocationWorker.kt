@@ -66,7 +66,8 @@ class LocationWorker(context: Context, params: WorkerParameters) : CoroutineWork
             null // 部分设备没有网络定位提供方
         } ?: return finish("未取得近期网络位置，本次跳过")
 
-        val point = LocationPoint(fix.latitude, fix.longitude, fix.accuracy, fix.time)
+        val point = LocationPoint(fix.latitude, fix.longitude, fix.accuracy, fix.time,
+            weather = prefs.getBoolean("weather", false))
         val msg = Message(from = store.seat.wire, kind = MsgKind.LOCATION, ts = fix.time, location = point)
         val body = buildJsonObject {
             put("seat", msg.from)

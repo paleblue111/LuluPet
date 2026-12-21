@@ -30,17 +30,37 @@ export const CODE_RE = /^[A-HJ-NP-Z2-9]{24}$/;
  */
 export function loadConfig(env = process.env) {
   const dbPath = env.LULU_DB || DEFAULTS.dbPath;
+  const api = (env.LULU_AI_API || "chat").trim().toLowerCase();
+  if (!["chat", "responses", "anthropic"].includes(api)) {
+    throw new Error("LULU_AI_API 必须是 chat、responses 或 anthropic");
+  }
+  const native = api === "anthropic";
+  const apiKey = env.LULU_AI_KEY?.trim() || "";
+  if (!native && !env.LULU_AI_BASE_URL?.trim() && apiKey.startsWith("sk-ant-")) {
+    throw new Error("使用 Anthropic 密钥时请明确设置 LULU_AI_API=anthropic");
+  }
+  const baseURL = env.LULU_AI_BASE_URL?.trim() || (native ? "https://api.anthropic.com" : "https://api.deepseek.com/v1");
+  if (native) {
+    if (!URL.canParse(baseURL)) throw new Error("LULU_AI_BASE_URL 格式不正确");
+    const url = new URL(baseURL);
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(local && url.protocol === "http:")) throw new Error("Anthropic 地址需要 HTTPS");
+    if (url.hostname === "api.deepseek.com" || url.username || url.password || url.search || url.hash) {
+      throw new Error("请检查 LULU_AI_BASE_URL，使用 Anthropic 服务根地址");
+    }
+  }
+  const model = env.LULU_AI_MODEL?.trim() || "";
   const cfg = {
     port: Number(env.PORT || DEFAULTS.port),
     host: env.HOST || DEFAULTS.host,
     dbPath,
     pairCode: (env.LULU_PAIR_CODE || "").trim().toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, ""),
     ai: {
-      baseURL: (env.LULU_AI_BASE_URL || "https://api.deepseek.com/v1").replace(/\/+$/, ""),
-      apiKey: env.LULU_AI_KEY || "",
-      model: env.LULU_AI_MODEL || "",
-      api: (env.LULU_AI_API || "chat").toLowerCase() === "responses" ? "responses" : "chat",
-      modelsURL: env.LULU_AI_MODELS_URL || "",
+      api,
+      baseURL: baseURL.replace(/\/+$/, ""),
+      apiKey,
+      model: model === "auto" ? (native ? "claude-opus-5-5" : "deepseek-chat") : model,
+      modelsURL: native ? "" : env.LULU_AI_MODELS_URL || "",
       timeoutMs: Number(env.LULU_AI_TIMEOUT_MS || 120_000),
     },
     // 只接受这些来源的浏览器页面（网页版 / 本地调试）；App 不受限制

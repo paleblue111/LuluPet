@@ -7,18 +7,25 @@ import com.lulu.pair.data.ConnState
 import com.lulu.pair.data.LocationPoint
 import com.lulu.pair.data.Message
 import com.lulu.pair.data.MsgKind
+import com.lulu.pair.data.MemoryBook
+import com.lulu.pair.data.MemoryCard
+import com.lulu.pair.data.MemoryDevice
+import com.lulu.pair.data.MemoryHistory
+import com.lulu.pair.data.Nest
+import com.lulu.pair.data.TextResults
 import com.lulu.pair.data.PartnerState
 import com.lulu.pair.data.Seat
 import com.lulu.pair.data.Store
 import com.lulu.pair.data.Wire
+import com.lulu.pair.data.WeatherUpdate
 import com.lulu.pair.location.AutoShare
 import com.lulu.pair.net.PairSocket
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,13 +39,30 @@ data class ChatUiState(
     val messages: List<Message> = emptyList(),
     val conn: ConnState = ConnState.Idle,
     val partner: PartnerState = PartnerState(),
+    val weather: WeatherUpdate? = null,
     val aiEnabled: Boolean = true,
+    val memory: MemoryBook? = null,
+    val history: MemoryHistory? = null,
+    val memoryError: String? = null,
+    val nest: Nest? = null,
+    val nestSupported: Boolean = false,
+    val aiConfigured: Boolean = false,
+    val results: TextResults? = null,
     val input: String = "",
     val aiMode: Boolean = false,
     val aiStreaming: String? = null,      // 流式中的小橘文本
     val aiStreamingModel: String? = null,
     val error: String? = null,
 ) {
+    val smartAsk: Boolean get() = memory?.let { it.bound && (it.joint("history") || it.joint("context")) } == true
+    val askBlock: String? get() = when {
+        conn !is ConnState.Online -> "请连接服务器后再问小橘"
+        !nestSupported -> "请先升级服务器，旧版本会附带聊天历史"
+        !aiEnabled -> "小橘问答已关闭"
+        !aiConfigured -> "服务器还没配置模型，记事和提醒照常可用"
+        aiStreaming != null -> "小橘正在回答，请稍后再问"
+        else -> null
+    }
     val partnerName: String get() = seat.other.label
     val meName: String get() = seat.label
 }
@@ -46,6 +70,7 @@ data class ChatUiState(
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
     private var socket: PairSocket? = null
+    private var device: MemoryDevice? = null
 
     private val _state = MutableStateFlow(
         ChatUiState(
@@ -75,19 +100,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         socket?.stop()
         socket = null
         AutoShare.stop(getApplication())
+        device?.clear()
+        device = null
         store.clearPairing()
         _state.value = ChatUiState(paired = false)
     }
 
     private fun connect() {
         socket?.stop()
-        val s = PairSocket(store.serverUrl, store.pairCode, store.seat.wire)
+        val identity = MemoryDevice(getApplication(), store.serverUrl, store.pairCode, store.seat)
+        device = identity
+        val s = PairSocket(store.serverUrl, store.pairCode, store.seat.wire, identity::open)
         socket = s
         viewModelScope.launch {
-            s.state.collect { conn -> _state.update { it.copy(conn = conn) } }
+            s.state.collect { conn ->
+                if (socket === s) _state.update {
+                    if (conn is ConnState.Online) it.copy(conn = conn)
+                    else it.copy(conn = conn, partner = PartnerState(), weather = null, nestSupported = false, memory = null, history = null,
+                        aiStreaming = null, aiStreamingModel = null)
+                }
+            }
         }
         viewModelScope.launch {
-            s.events.collect { ev -> onEvent(ev) }
+            s.events.collect { ev -> if (socket === s) onEvent(ev) }
         }
         s.start()
     }
@@ -95,11 +130,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun onEvent(ev: PairSocket.Event) {
         when (ev) {
             is PairSocket.Event.Ready -> {
-                _state.update { it.copy(partner = it.partner.copy(online = ev.partnerOnline)) }
+                _state.update { it.copy(partner = it.partner.copy(online = ev.partnerOnline),
+                    nestSupported = ev.nest, aiConfigured = ev.aiConfigured, nest = if (ev.nest) it.nest else null) }
                 ev.settings?.let { st ->
                     val enabled = st["aiEnabled"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
-                    if (enabled != null) _state.update { it.copy(aiEnabled = enabled) }
+                    if (enabled != null) _state.update { it.copy(aiEnabled = enabled, aiMode = enabled && it.aiMode) }
                 }
+            }
+            is PairSocket.Event.Memory -> _state.update { state ->
+                val history = state.history?.takeIf { h -> ev.book.cards.any { it.id == h.id && it.revision == h.revision } }
+                state.copy(memory = ev.book, history = history, memoryError = null)
+            }
+            is PairSocket.Event.History -> _state.update { state ->
+                if (state.memory?.cards?.any { it.id == ev.versions.id && it.revision == ev.versions.revision } == true)
+                    state.copy(history = ev.versions) else state
+            }
+            is PairSocket.Event.Snapshot -> _state.update { it.copy(nest = ev.nest) }
+            is PairSocket.Event.Results -> _state.update { it.copy(results = ev.results) }
+            is PairSocket.Event.Settings -> {
+                store.aiEnabled = ev.enabled
+                _state.update { it.copy(aiEnabled = ev.enabled, aiMode = it.aiMode && ev.enabled) }
             }
             is PairSocket.Event.Msg -> {
                 val msg = Wire.message(ev.json) ?: return
@@ -109,9 +159,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (msg.from == store.seat.other.wire && store.readReceipt) socket?.markRead(msg.ts)
             }
             is PairSocket.Event.Presence ->
-                _state.update { it.copy(partner = PartnerState(ev.online, ev.typing)) }
+                _state.update { it.copy(partner = PartnerState(ev.online, ev.typing, ev.offsetMinutes)) }
+            is PairSocket.Event.Weather -> _state.update { it.copy(weather = ev.update) }
             is PairSocket.Event.Ack -> {
-                if (ev.clientId?.startsWith("q-") == true) return   // 问小橘的 ack 不用管
                 val msg = Wire.message(ev.json) ?: return
                 _state.update { st ->
                     val tmpId = ev.clientId
@@ -131,13 +181,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is PairSocket.Event.AiDone -> {
                 val msg = Wire.message(ev.json)
                 _state.update { it.copy(aiStreaming = null, aiStreamingModel = null) }
-                if (msg != null) addMessage(msg)
+                if (msg != null) {
+                    addMessage(msg)
+                    socket?.let { s -> s.cursorTs = msg.ts; s.cursorId = msg.id }
+                }
             }
             is PairSocket.Event.AiError -> _state.update {
                 it.copy(aiStreaming = null, aiStreamingModel = null, error = "小橘：${ev.message}")
             }
             is PairSocket.Event.ServerError -> {
-                if (ev.code == "bad-code") {
+                if (ev.code == "memory") {
+                    _state.update { it.copy(memoryError = ev.message) }
+                } else if (ev.code == "replaced") {
+                    socket?.failPermanently(ev.message)
+                    _state.update { it.copy(error = ev.message) }
+                } else if (ev.code == "bad-code") {
                     socket?.failPermanently("配对码不对")
                     _state.update { it.copy(paired = false, error = "配对码不对，请重新填") }
                 } else {
@@ -151,7 +209,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** 按 (ts, id) 插入并排序；重复 id 不重复加。 */
     private fun mergeOne(list: List<Message>, msg: Message): List<Message> {
         if (list.any { it.id.isNotEmpty() && it.id == msg.id }) return list
-        return (list + msg).sortedWith(compareBy({ it.ts }, { it.id }))
+        return (list + msg).sortedWith(compareBy({ it.ts }, { it.id.toLongOrNull() ?: Long.MAX_VALUE }, { it.id }))
     }
 
     private fun addMessage(msg: Message) {
@@ -176,9 +234,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val text = _state.value.input.trim()
         if (text.isEmpty() || socket == null) return
         val ask = _state.value.aiMode || asksAi(text)
+        if (ask && state.value.smartAsk && !state.value.aiConfigured) {
+            if (!lookup(text)) return
+        } else if (ask && !askAi(text)) return
         _state.update { it.copy(input = "", aiMode = false) }
         socket?.typing(false)
-        if (ask) askAi(text) else enqueue(MsgKind.TEXT, text = text)
+        if (!ask) enqueue(MsgKind.TEXT, text = text)
     }
 
     private fun asksAi(text: String): Boolean =
@@ -195,6 +256,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (socket?.sendNow(Wire.send(id, msg)) != true) {
             _state.update { it.copy(error = "未连接，位置未发送，请重新定位") }
         }
+    }
+
+    fun sendUmbrella() {
+        val now = System.currentTimeMillis()
+        val report = _state.value.weather?.current(now) ?: return
+        if (report.needsUmbrella(now)) enqueue(MsgKind.TEXT, text = "☔ 出门记得带伞呀，别淋湿了～")
     }
 
     fun sendHeart() = enqueue(MsgKind.HEART)
@@ -222,16 +289,44 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         connection.send(msg.id, Wire.send(msg.id, msg))
     }
 
-    private fun askAi(text: String) {
-        val clientId = "q-" + UUID.randomUUID()
-        socket?.ask(clientId, text)
+    fun askAi(text: String, sourceId: String? = null, memory: MemoryCard? = null): Boolean {
+        state.value.askBlock?.let { reason ->
+            _state.update { it.copy(error = reason) }
+            return false
+        }
+        val mode = if (state.value.smartAsk && sourceId == null && memory == null) "auto" else null
+        return nestCommand(Wire.ask("q-" + UUID.randomUUID(), text.trim(), sourceId, memory, mode))
     }
+
+    fun lookup(text: String): Boolean {
+        val book = state.value.memory ?: return false
+        if (!book.smart || !book.bound || text.isBlank() || state.value.aiStreaming != null) return false
+        return nestCommand(Wire.ask("q-" + UUID.randomUUID(), text.trim(), null, smart = "lookup"))
+    }
+
+    fun nestCommand(frame: JsonObject): Boolean {
+        if (state.value.nestSupported && socket?.sendNow(frame) == true) return true
+        _state.update { it.copy(error = "未连接到新版服务器，操作未提交") }
+        return false
+    }
+
+    fun clearMemoryDialog() = _state.update { it.copy(history = null, memoryError = null) }
+
+    fun viewSource(id: String) {
+        nestCommand(buildJsonObject { put("t", "nest.around"); put("id", id) })
+    }
+
+    fun findText(query: String) {
+        nestCommand(buildJsonObject { put("t", "nest.find"); put("query", query.trim()) })
+    }
+
+    fun closeResults() = _state.update { it.copy(results = null) }
 
     /* ---------- 设置 ---------- */
 
     fun setAiEnabled(on: Boolean) {
         store.aiEnabled = on
-        _state.update { it.copy(aiEnabled = on) }
+        _state.update { it.copy(aiEnabled = on, aiMode = on && it.aiMode) }
         socket?.send("settings-" + UUID.randomUUID(), buildJsonObject {
             put("t", "settings"); put("settings", buildJsonObject { put("aiEnabled", on) })
         })

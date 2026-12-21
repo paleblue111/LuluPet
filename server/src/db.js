@@ -1,5 +1,5 @@
 // SQLite 存储（node:sqlite，Node 22.5+ 自带，不需要编译原生模块）。
-// 只有一张消息表、一张设置表、一张已读游标表——两个人一对配对码，不需要多租户。
+// 两个人一对配对码。小窝在 assistant.js 里使用同一条连接增建表。
 
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts, id);
+CREATE INDEX IF NOT EXISTS locations_by_seat ON messages (seat, id) WHERE kind = 'location';
 
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
@@ -45,6 +46,9 @@ export function openDB(path) {
   );
   const since = db.prepare(
     "SELECT * FROM messages WHERE (ts > ?) OR (ts = ? AND id > ?) ORDER BY ts, id LIMIT ?",
+  );
+  const latestLocation = db.prepare(
+    "SELECT payload FROM messages WHERE seat = ? AND kind = 'location' ORDER BY id DESC LIMIT 1",
   );
   const getSet = db.prepare("SELECT value FROM settings WHERE key = ?");
   const putSet = db.prepare(
@@ -81,6 +85,11 @@ export function openDB(path) {
     /** 从某个游标之后的消息（断线重连补收），最多 200 条。 */
     since(ts, id = 0, limit = 200) {
       return since.all(ts, ts, id, limit).map(rowToMsg);
+    },
+
+    latestLocation(seat) {
+      const row = latestLocation.get(seat);
+      return row ? JSON.parse(row.payload) : null;
     },
 
     getSetting(key, fallback = null) {

@@ -5,13 +5,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// 网页版资源带内容哈希；APK 内按稳定的表情 ID 寻址，避免复制一份动图进仓库。
+// 按表情 ID 打包原始 GIF，不经过桌面版或网页版的缩放、转码。
 val stickerAssets = tasks.register<Sync>("stickerAssets") {
-    from(rootProject.file("../web/assets/stickers")) {
-        include("*.webp")
-        exclude("thumbs.*")
-        rename { it.substringBefore('.') + ".webp" }
-        into("stickers")
+    val assets = rootProject.file("../assets")
+    val manifest = assets.resolve("stickers.json")
+    inputs.file(manifest)
+    val catalog = groovy.json.JsonSlurper().parse(manifest) as List<*>
+    for (entry in catalog) {
+        val sticker = entry as Map<*, *>
+        val id = sticker["id"] as String
+        val gif = assets.resolve("gifs/${sticker["gif"]}.gif")
+        check(gif.isFile) { "缺少表情原图：$gif" }
+        from(gif) {
+            into("stickers")
+            rename { "$id.gif" }
+        }
     }
     duplicatesStrategy = DuplicatesStrategy.FAIL
     into(layout.buildDirectory.dir("generated/stickerAssets"))
@@ -29,8 +37,8 @@ android {
         applicationId = "com.lulu.pair"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.2.0"
     }
 
     // 签名配置从环境变量读（CI 里由 Secrets 提供）；本地没有就只出未签名的包
@@ -85,7 +93,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.animated.webp)
+    implementation(libs.animated.gif)
     implementation(libs.androidx.animated.vector)
 
     debugImplementation(libs.compose.ui.tooling)

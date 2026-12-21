@@ -1,6 +1,7 @@
 package com.lulu.pair.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -34,6 +35,7 @@ object Wire {
                 put("lon", point.lon)
                 put("accuracy", point.accuracy)
                 put("measuredAt", point.measuredAt)
+                if (point.weather) put("weather", true)
             }
             MsgKind.ACK -> {
                 put("ackOf", clampField(m.ackOf))
@@ -52,6 +54,15 @@ object Wire {
     }
 
     /** 读服务器发来的一条 msg（字段缺失按空处理，不抛异常）。 */
+    fun ask(clientId: String, text: String, sourceId: String?, memory: MemoryCard? = null, smart: String? = null) = buildJsonObject {
+        put("t", "ask"); put("clientId", clientId); put("text", text)
+        sourceId?.let { put("sourceId", it) }
+        memory?.let { put("memoryId", it.id); put("memoryRevision", it.revision) }
+        if (smart != null && sourceId == null && memory == null) {
+            put("smart", smart); put("zone", java.time.ZoneId.systemDefault().id)
+        }
+    }
+
     fun message(obj: JsonObject): Message? {
         val from = obj["from"]?.jsonPrimitive?.contentOrNull ?: return null
         val ts = obj["ts"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: return null
@@ -64,6 +75,7 @@ object Wire {
                 field("lon")?.toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return null,
                 field("accuracy")?.toFloatOrNull()?.takeIf { it in 0f..100000f } ?: return null,
                 field("measuredAt")?.toLongOrNull()?.takeIf { it > 0 } ?: return null,
+                weather = field("weather") == "true",
             )
         } else null
         return Message(
@@ -72,13 +84,19 @@ object Wire {
             from = from,
             kind = kind,
             ts = ts,
-            text = obj["text"]?.jsonPrimitive?.contentOrNull?.let(::clampText),
+            text = obj["text"]?.jsonPrimitive?.contentOrNull?.let { if (from == "ai") it.take(16000) else clampText(it) },
             stickerId = obj["stickerId"]?.jsonPrimitive?.contentOrNull?.let(::clampField),
             remind = obj["remind"]?.jsonPrimitive?.contentOrNull,
             ackOf = obj["ackOf"]?.jsonPrimitive?.contentOrNull,
             answer = obj["answer"]?.jsonPrimitive?.contentOrNull,
+            memoryId = obj["memoryId"]?.jsonPrimitive?.contentOrNull,
+            sourceId = obj["sourceId"]?.jsonPrimitive?.contentOrNull,
             replyTo = obj["replyTo"]?.jsonPrimitive?.contentOrNull,
             aiModel = ai?.get("model")?.jsonPrimitive?.contentOrNull,
+            sources = (ai?.get("sources") as? JsonArray)?.take(3)?.mapNotNull {
+                (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+            }.orEmpty(),
+            memoryCount = ai?.get("memoryCount")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
             aiBy = ai?.get("by")?.jsonPrimitive?.contentOrNull,
         )
     }

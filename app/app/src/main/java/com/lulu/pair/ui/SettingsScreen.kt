@@ -1,27 +1,37 @@
 package com.lulu.pair.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.SentimentSatisfied
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,14 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lulu.pair.BuildConfig
 import com.lulu.pair.data.ConnState
+import com.lulu.pair.data.Seat
+import com.lulu.pair.ui.theme.LuluColors
 
-/** 设置页：整页盖在聊天上。 */
 @Composable
 fun SettingsScreen(
     state: ChatUiState,
@@ -47,154 +57,107 @@ fun SettingsScreen(
 ) {
     var confirmUnpair by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onBackground)
-            }
-            Text("设置", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+    val colors = MaterialTheme.colorScheme
+    BackHandler(onBack = onClose)
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+            Text("设置", style = MaterialTheme.typography.titleLarge)
         }
-
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Section("账号")
-            Card {
-                RowItem("我", "已配对") { }
-                RowItem("对方", "在聊天页顶部能看到状态") { }
-            }
-
-            Section("服务器")
-            Card {
-                RowItem("连接", connText(state.conn), valueMono = false)
-                RowItem("配对码", "在服务器的 data/pair-code.txt") { }
-                TextButton(onClick = { confirmUnpair = true }) {
-                    Text("解除配对…", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+        Column(Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 580.dp).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+                .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.surface)))
+                .padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Profile(state.seat, "我", Modifier.weight(1f))
+                    Icon(Icons.Rounded.Favorite, null, Modifier.padding(bottom = 24.dp).size(24.dp), tint = LuluColors.pink)
+                    Profile(state.seat.other, if (state.partner.online) "在线" else "离线", Modifier.weight(1f))
+                }
+                Row(Modifier.align(Alignment.CenterHorizontally).background(colors.surface, CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Wifi, null, Modifier.size(16.dp),
+                        tint = if (state.conn is ConnState.Online) LuluColors.ok else colors.onSurfaceVariant)
+                    Text(connText(state.conn), style = MaterialTheme.typography.bodySmall)
                 }
             }
-
-            Section("小橘（AI）")
-            Card {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("允许 @小橘", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "关掉后聊天里就没有小橘了",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            SettingsGroup("聊天") {
+                Row(Modifier.fillMaxWidth().toggleable(state.aiEnabled, role = Role.Switch, onValueChange = onAiEnabled)
+                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("🍊", style = MaterialTheme.typography.titleLarge)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("允许 @小橘", style = MaterialTheme.typography.titleMedium)
+                        Text("双方共用问答开关。自动引用需在长期记忆中单独授权。关闭不影响本地回忆和清单。",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
-                    Switch(checked = state.aiEnabled, onCheckedChange = onAiEnabled)
+                    Switch(checked = state.aiEnabled, onCheckedChange = null)
                 }
-                Note("模型和 API key 在服务器上配，App 里不存。")
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.SentimentSatisfied, null, tint = colors.primary)
+                    Text("内置表情", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Text("${Stickers.all.size} 个 · 快捷栏 ${Stickers.defaultFavorites.size} 个",
+                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
             }
-
-            Section("省电定位")
-            Card { AutoShareControl(state.partnerName) }
-
-            Section("聊天")
-            Card {
-                RowItem("表情快捷栏", "第一版用默认的 8 个") { }
-                Note("长按消息的菜单（复制 / 引用）还没做。")
+            SettingsGroup("位置与天气") { AutoShareControl(state.partnerName) }
+            SettingsGroup("配对管理") {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { confirmUnpair = true }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.LinkOff, null, tint = colors.error)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("解除配对", color = colors.error, style = MaterialTheme.typography.titleMedium)
+                        Text("重新连接需服务器地址和配对码，配对码保存在服务器的 data/pair-code.txt。", color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
-
-            Section("关于")
-            Card {
-                RowItem("噜噜信使", "v${BuildConfig.VERSION_NAME}", valueMono = false)
-                RowItem("只属于你们两个人", "数据在你们自己的服务器上") { }
-            }
-            Spacer(Modifier.height(24.dp))
+            Text("噜噜信使  ·  v${BuildConfig.VERSION_NAME}", color = colors.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 22.dp),
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 
     if (confirmUnpair) {
-        AlertDialog(
-            onDismissRequest = { confirmUnpair = false },
-            title = { Text("解除配对？") },
-            text = { Text("这台设备就看不到 TA 的消息了，重新填配对码可以再连上。") },
-            confirmButton = {
-                TextButton(onClick = { confirmUnpair = false; onUnpair() }) {
-                    Text("解除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("取消") } },
-        )
+        LuluDialog(
+            title = "解除配对？",
+            icon = Icons.Rounded.LinkOff,
+            onDismiss = { confirmUnpair = false },
+            confirmLabel = "解除配对",
+            destructive = true,
+            onConfirm = { confirmUnpair = false; onUnpair() },
+        ) {
+            Text("这台设备会停止接收消息和自动共享位置。服务器上的聊天记录会保留，重新输入配对码即可连接。",
+                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
-private fun Section(title: String) {
-    Text(
-        title,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun Card(content: @Composable () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(vertical = 2.dp),
-    ) { content() }
-}
-
-@Composable
-private fun RowItem(
-    title: String,
-    value: String,
-    valueMono: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.weight(1f).padding(start = 8.dp))
-        Text(
-            value,
-            fontSize = 11.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontFamily = if (valueMono) FontFamily.Monospace else FontFamily.Default,
-            maxLines = 1,
-        )
-        trailing?.invoke()
+private fun Profile(seat: Seat, subtitle: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Avatar(seat, Modifier.size(66.dp).background(MaterialTheme.colorScheme.surface, CircleShape).padding(3.dp))
+        Text(seat.label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun Note(text: String) {
-    Text(
-        text,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).padding(bottom = 10.dp),
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(title, Modifier.padding(start = 6.dp, top = 4.dp), style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) { Column(content = content) }
+    }
 }
 
 private fun connText(c: ConnState): String = when (c) {
-    is ConnState.Online -> "已连接"
+    is ConnState.Online -> "服务器已连接"
     is ConnState.Connecting -> "正在连接…"
     is ConnState.Retrying -> "重试中（${c.seconds}s）"
     is ConnState.Failed -> "失败：${c.reason}"

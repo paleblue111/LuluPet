@@ -1,22 +1,27 @@
 package com.lulu.pair.net
 
 import com.lulu.pair.data.ConnState
+import com.lulu.pair.data.MemoryBook
+import com.lulu.pair.data.MemoryHistory
+import com.lulu.pair.data.Nest
+import com.lulu.pair.data.TextResults
+import com.lulu.pair.data.WeatherUpdate
+import com.lulu.pair.data.Wire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -25,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,11 +45,18 @@ class PairSocket(
     private val serverUrl: String,
     private val pairCode: String,
     private val seat: String,
+    private val openMemory: (() -> JsonObject)? = null,
 ) {
     sealed interface Event {
-        data class Ready(val partnerOnline: Boolean, val settings: JsonObject?) : Event
+        data class Ready(val partnerOnline: Boolean, val settings: JsonObject?, val nest: Boolean, val aiConfigured: Boolean, val memory: Boolean) : Event
+        data class Memory(val book: MemoryBook) : Event
+        data class History(val versions: MemoryHistory) : Event
+        data class Snapshot(val nest: Nest) : Event
+        data class Results(val results: TextResults) : Event
+        data class Settings(val enabled: Boolean) : Event
         data class Msg(val json: JsonObject) : Event
-        data class Presence(val online: Boolean, val typing: Boolean) : Event
+        data class Presence(val online: Boolean, val typing: Boolean, val offsetMinutes: Int?) : Event
+        data class Weather(val update: WeatherUpdate) : Event
         data class Ack(val clientId: String?, val json: JsonObject) : Event
         data class AiStart(val clientId: String, val model: String, val by: String) : Event
         data class AiDelta(val clientId: String, val text: String) : Event
@@ -59,10 +72,9 @@ class PairSocket(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
-    private val _events = MutableSharedFlow<Event>(
-        replay = 0, extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val events: SharedFlow<Event> = _events
+    // 单一 ViewModel 消费，补收和模型分片不能挤掉 ready 或清单快照。
+    private val _events = Channel<Event>(Channel.UNLIMITED)
+    val events = _events.receiveAsFlow()
 
     private val _state = MutableStateFlow<ConnState>(ConnState.Idle)
     val state: StateFlow<ConnState> = _state
@@ -87,8 +99,10 @@ class PairSocket(
     fun stop() {
         stopped = true
         connectJob?.cancel()
+        pingJob?.cancel()
         ws?.close(1000, "bye")
         ws = null
+        _events.close()
         _state.value = ConnState.Idle
     }
 
@@ -99,10 +113,6 @@ class PairSocket(
 
     fun sendNow(frame: JsonObject): Boolean =
         _state.value is ConnState.Online && ws?.send(frame.toString()) == true
-
-    fun ask(clientId: String, text: String) {
-        send(clientId, buildJsonObject { put("t", "ask"); put("text", text) })
-    }
 
     fun markRead(ts: Long) {
         ws?.send(buildJsonObject { put("t", "read"); put("ts", ts) }.toString())
@@ -124,10 +134,12 @@ class PairSocket(
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 connectJob?.cancel()   // 连上了，退避循环可以停了
-                _state.value = ConnState.Online
                 webSocket.send(buildJsonObject {
                     put("t", "hello")
                     put("seat", seat)
+                    put("weather", true)
+                    put("nest", true)
+                    put("offsetMinutes", offsetMinutes())
                     if (cursorTs > 0) {
                         put("since", buildJsonObject {
                             put("ts", cursorTs)
@@ -135,14 +147,23 @@ class PairSocket(
                         })
                     }
                 }.toString())
-                flush()
-                startPing()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val obj = runCatching {
-                    com.lulu.pair.data.Wire.json.parseToJsonElement(text).jsonObject
+                    Wire.json.parseToJsonElement(text).jsonObject
                 }.getOrNull() ?: return
+                if (ws !== webSocket) return
+                if (obj["t"]?.jsonPrimitive?.contentOrNull == "ready") {
+                    // 先验证设备再补发排队消息，避免把重连后的第一条当成未绑定来源。
+                    if (openMemory != null && obj["memory"]?.jsonPrimitive?.contentOrNull == "true") {
+                        runCatching { openMemory.invoke() }.onSuccess { webSocket.send(it.toString()) }
+                            .onFailure { _events.trySend(Event.ServerError("device", "无法读取本机记忆凭据")) }
+                    }
+                    _state.value = ConnState.Online
+                    flush()
+                    startPing()
+                }
                 handle(obj)
             }
 
@@ -150,8 +171,12 @@ class PairSocket(
                 if (ws === webSocket) scheduleReconnect()
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (ws === webSocket && code != 1000) scheduleReconnect()
+                if (ws === webSocket) scheduleReconnect()
             }
         })
     }
@@ -162,31 +187,49 @@ class PairSocket(
             "ready" -> {
                 val partner = obj["partner"]?.let { runCatching { it.jsonObject }.getOrNull() }
                 val online = partner?.get("online")?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
-                _events.tryEmit(Event.Ready(online, obj["settings"]?.let {
+                _events.trySend(Event.Ready(online, obj["settings"]?.let {
                     runCatching { it.jsonObject }.getOrNull()
-                }))
+                }, str("nest") == "true", str("aiConfigured") == "true", str("memory") == "true"))
             }
+            "settings" -> obj["settings"]?.jsonObject?.get("aiEnabled")?.jsonPrimitive?.contentOrNull
+                ?.toBooleanStrictOrNull()?.let { _events.trySend(Event.Settings(it)) }
+            "memory" -> runCatching { Wire.json.decodeFromJsonElement<MemoryBook>(obj) }
+                .onSuccess { _events.trySend(Event.Memory(it)) }
+                .onFailure { _events.trySend(Event.ServerError("memory", "长期记忆数据格式不兼容")) }
+            "memory.history" -> runCatching { Wire.json.decodeFromJsonElement<MemoryHistory>(obj) }
+                .onSuccess { _events.trySend(Event.History(it)) }
+            "nest" -> runCatching { Wire.json.decodeFromJsonElement<Nest>(obj) }
+                .onSuccess { _events.trySend(Event.Snapshot(it)) }
+                .onFailure { _events.trySend(Event.ServerError("nest", "小窝数据格式不兼容")) }
+            "nest.results" -> runCatching { Wire.json.decodeFromJsonElement<TextResults>(obj) }
+                .onSuccess { _events.trySend(Event.Results(it)) }
             "msg" -> obj["msg"]?.let { runCatching { it.jsonObject }.getOrNull() }?.let {
-                _events.tryEmit(Event.Msg(it))
+                _events.trySend(Event.Msg(it))
+            }
+            "weather" -> {
+                val update = runCatching { Wire.json.decodeFromJsonElement<WeatherUpdate>(obj) }
+                    .getOrElse { WeatherUpdate("unavailable") }
+                _events.trySend(Event.Weather(update))
             }
             "presence" -> {
                 val onlineMap = obj["online"]?.let { runCatching { it.jsonObject }.getOrNull() }
                 val other = if (seat == "lulu") "lumei" else "lulu"
                 val me = onlineMap?.get(other)?.let { runCatching { it.jsonObject }.getOrNull() }
-                _events.tryEmit(Event.Presence(
+                _events.trySend(Event.Presence(
                     online = me != null,
                     typing = me?.get("typing")?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false,
+                    offsetMinutes = me?.get("offsetMinutes")?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
                 ))
             }
             "ack" -> obj["msg"]?.let { runCatching { it.jsonObject }.getOrNull() }
-                ?.let { _events.tryEmit(Event.Ack(str("clientId"), it)) }
-            "ai.start" -> _events.tryEmit(Event.AiStart(str("clientId") ?: "", str("model") ?: "", str("by") ?: ""))
-            "ai.delta" -> _events.tryEmit(Event.AiDelta(str("clientId") ?: "", str("text") ?: ""))
+                ?.let { _events.trySend(Event.Ack(str("clientId"), it)) }
+            "ai.start" -> _events.trySend(Event.AiStart(str("clientId") ?: "", str("model") ?: "", str("by") ?: ""))
+            "ai.delta" -> _events.trySend(Event.AiDelta(str("clientId") ?: "", str("text") ?: ""))
             "ai.done" -> obj["msg"]?.let { runCatching { it.jsonObject }.getOrNull() }
-                ?.let { _events.tryEmit(Event.AiDone(str("clientId") ?: "", it)) }
-            "ai.error" -> _events.tryEmit(Event.AiError(str("clientId") ?: "", str("error") ?: "小橘出错了"))
-            "error" -> _events.tryEmit(Event.ServerError(str("code") ?: "", str("message") ?: ""))
-            "pong" -> _events.tryEmit(Event.Pong)
+                ?.let { _events.trySend(Event.AiDone(str("clientId") ?: "", it)) }
+            "ai.error" -> _events.trySend(Event.AiError(str("clientId") ?: "", str("error") ?: "小橘出错了"))
+            "error" -> _events.trySend(Event.ServerError(str("code") ?: "", str("message") ?: ""))
+            "pong" -> _events.trySend(Event.Pong)
         }
     }
 
@@ -201,11 +244,16 @@ class PairSocket(
         }
     }
 
+    private fun offsetMinutes() = OffsetDateTime.now().offset.totalSeconds / 60
+
+    private var pingJob: Job? = null
+
     private fun startPing() {
-        scope.launch {
+        pingJob?.cancel()
+        pingJob = scope.launch {
             while (isActive && _state.value is ConnState.Online) {
                 delay(25_000)
-                ws?.send("""{"t":"ping"}""")
+                ws?.send("""{"t":"ping","offsetMinutes":${offsetMinutes()}}""")
             }
         }
     }
