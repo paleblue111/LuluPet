@@ -53,7 +53,8 @@ jobs:
         run: |
           cd app/build/outputs/apk/release
           ls -la
-          cp app-release.apk "$RUNNER_TEMP/lulu-pair-${GITHUB_REF_NAME}.apk"
+          # 手动构建时分支名可能含 /，不能直接当成文件名。
+          cp app-release.apk "$RUNNER_TEMP/lulu-pair-${GITHUB_REF_NAME//\//-}.apk"
 
       - name: 挂到 Release
         if: startsWith(github.ref, 'refs/tags/')
